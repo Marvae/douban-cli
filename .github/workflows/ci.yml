@@ -3,9 +3,9 @@ name: CI
 on:
   push:
     branches: [main]
-    paths-ignore: ['AGENTS.md', 'README.md', 'docs/**', 'LICENSE']
+    paths-ignore: ['*.md', '.github/*.md', 'docs/**', 'LICENSE']
   pull_request:
-    paths-ignore: ['AGENTS.md', 'README.md', 'docs/**', 'LICENSE']
+    paths-ignore: ['*.md', '.github/*.md', 'docs/**', 'LICENSE']
 
 permissions:
   contents: read
@@ -31,5 +31,10 @@ jobs:
           cache: npm
 
       - run: npm ci
-      - run: npm run verify
-      - run: npm pack --dry-run --ignore-scripts
+      # Run the built CLI and unit tests on every supported LTS line.
+      - if: matrix.node-version != 26
+        run: npm run test:runtime
+      - if: matrix.node-version == 26
+        run: npm run verify
+      - if: matrix.node-version == 26
+        run: npm pack --dry-run --ignore-scripts

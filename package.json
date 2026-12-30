@@ -18,7 +18,8 @@
     "lint": "eslint src scripts eslint.config.js",
     "test": "vitest run",
     "test:cli": "node scripts/smoke-cli.mjs",
-    "verify": "npm run lint && npm run typecheck && npm run typecheck:test && npm test && npm run build && npm run test:cli",
+    "test:runtime": "npm test && npm run build && npm run test:cli",
+    "verify": "npm run lint && npm run typecheck:test && npm run test:runtime",
     "prepack": "npm run verify"
   },
   "keywords": [
