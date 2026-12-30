@@ -3,15 +3,13 @@ import {
   existsSync,
   lstatSync,
   mkdirSync,
-  mkdtempSync,
   readFileSync,
-  rmSync,
   symlinkSync,
   writeFileSync
 } from 'node:fs';
-import os from 'node:os';
+import { tempDir as makeTempDir } from './temp-dir.ts';
 import path from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import {
   ensurePrivateDirectory,
   migratePrivateFile,
@@ -21,11 +19,7 @@ import {
 let tempDir = '';
 
 beforeEach(() => {
-  tempDir = mkdtempSync(path.join(os.tmpdir(), 'douban-secure-file-'));
-});
-
-afterEach(() => {
-  rmSync(tempDir, { recursive: true, force: true });
+  tempDir = makeTempDir();
 });
 
 describe('secureAtomicWriteFile', () => {

@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Command } from 'commander';
-import { existsSync, lstatSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import os from 'node:os';
+import { existsSync, lstatSync, readFileSync, writeFileSync } from 'node:fs';
+import { tempDir } from './temp-dir.ts';
 import path from 'node:path';
 import { registerCollectionCommands } from '../commands/collection.ts';
 import { registerConfigCommand } from '../commands/config.ts';
@@ -17,7 +17,7 @@ let home: string;
 let configPath: string;
 
 beforeEach(() => {
-  home = mkdtempSync(path.join(os.tmpdir(), 'douban-config-'));
+  home = tempDir();
   configPath = path.join(home, 'storage', 'config.json');
   vi.stubEnv('HOME', home);
   vi.stubEnv('DOUBAN_CLI_HOME', path.dirname(configPath));
@@ -32,7 +32,6 @@ afterEach(() => {
   vi.unstubAllEnvs();
   vi.clearAllMocks();
   vi.restoreAllMocks();
-  rmSync(home, { recursive: true, force: true });
 });
 
 async function run(...args: string[]) {
