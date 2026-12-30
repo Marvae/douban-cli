@@ -12,4 +12,16 @@ Small fixes and documentation changes can go straight to a PR. Please discuss ne
 - For code changes, use Node.js 22.13+, run `npm ci`, `npm run verify`, and `git diff --check`. Mock network and browser access. Never test writes against a real account.
 - Update help and [docs](docs/) when behavior changes. For documentation-only changes, check the links and instructions.
 
-`npm run verify` is offline. Run `npm run test:live` manually on your own machine when you need to check Douban's public endpoints. It makes up to three anonymous reads. Stop if Douban requests verification or rate-limits you.
+## Live checks
+
+`npm run verify` stays offline. To check a public endpoint from your own machine, pick **one** group:
+
+```sh
+npm run test:live -- --help     # List groups and commands without making requests
+npm run test:live               # Weekly TV chart, book chart and movie search
+npm run test:live -- movie      # Movie details, ratings and title matching
+```
+
+Other groups: `book`, `isbn`, `charts`, `releases`, `social`, `reading`, `calendar` (includes TVmaze), and `collection <public-user-id>` (public movies and books only).
+
+Each run uses an empty CLI home and makes at most five anonymous GETs, at least 20 seconds apart. The ISBN redirect counts as a request. Do not run groups in a loop or in parallel. If Douban asks for verification or rate-limits you, stop and try another time.
