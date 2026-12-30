@@ -108,11 +108,22 @@ describe('partial rating and collection data', () => {
   it('rejects malformed review and comment entries without leaking TypeErrors', async () => {
     vi.stubGlobal('fetch', vi.fn(async (input: string | URL | Request) => {
       const url = String(input);
-      return Response.json(url.includes('/reviews') ? { reviews: [null] } : { interests: [null] });
+      return Response.json(url.includes('/reviews')
+        ? { reviews: [null, {}, { id: '1', title: {}, abstract: [] }] }
+        : { interests: [null, {}, { id: '2', comment: { text: 'changed schema' } }] });
     }));
 
     await expect(getSubjectReviews('book', '123')).rejects.toMatchObject({ code: 'SCHEMA_MISMATCH' });
     await expect(getSubjectComments('movie', '123')).rejects.toMatchObject({ code: 'SCHEMA_MISMATCH' });
+  });
+
+  it('preserves usable posts and the upstream total on a partially malformed page', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json({
+      total: 12, interests: [{ id: '42', comment: '好看', user: { name: null } }, { id: '43', comment: [] }]
+    })));
+    const result = await getSubjectComments('movie', '123');
+    expect(result).toMatchObject({ total: 12, partial: true, items: [{ id: '42', content: '好看' }] });
+    expect(result.warnings).toHaveLength(1);
   });
 
   it('returns subject rating data when the distribution endpoint fails', async () => {

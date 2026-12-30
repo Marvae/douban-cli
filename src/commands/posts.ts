@@ -4,7 +4,7 @@ import { getSubjectComments, getSubjectReviews, type SubjectKind, type SubjectPa
 import { printListHeading, printPosts, subjectLabel } from '../ui/output.js';
 import { withPagination } from '../ui/pagination.js';
 import { withSpinner } from '../ui/spinner.js';
-import { withErrorHandler } from '../utils/error.js';
+import { printWarnings, withErrorHandler } from '../utils/error.js';
 import { getPageRange, pageToOffset, parsePositiveInt } from '../utils/parsing.js';
 import { resolveSubject } from './resolve.js';
 
@@ -27,16 +27,21 @@ export function registerPosts(parent: Command, kind: SubjectKind): void {
         const limit = parsePositiveInt(opts.limit, '--limit', 20);
         const page = parsePositiveInt(opts.page, '--page', 1);
         const { id, title } = await resolveSubject(kind, query, Boolean(opts.json));
+        const load = async (start: number) => {
+          const result = await withSpinner(`正在获取${label}...`, () => read(id, start, limit), !opts.json);
+          if (result.warnings) printWarnings(result.warnings);
+          return result;
+        };
         if (opts.json) {
-          console.log(JSON.stringify(await read(id, pageToOffset(page, limit), limit), null, 2));
+          console.log(JSON.stringify(await load(pageToOffset(page, limit)), null, 2));
           return;
         }
         await withPagination<T>({
           startPage: page, pageSize: limit,
           fetchPage: async current => {
             const start = pageToOffset(current, limit);
-            const result = await withSpinner(`正在获取${label}...`, () => read(id, start, limit));
-            return { ...result, hasMore: start + result.items.length < result.total };
+            const result = await load(start);
+            return { ...result, hasMore: start + (result.partial ? limit : result.items.length) < result.total };
           },
           renderPage: (items, current, total) => {
             const { from, to } = getPageRange(current, limit, items.length);

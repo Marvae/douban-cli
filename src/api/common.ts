@@ -83,13 +83,14 @@ function stripTags(text: string): string {
     .replace(/<[^>]+>/g, ' ');
 }
 
-export function cleanText(text: string): string {
+export function cleanText(text: unknown): string {
+  if (typeof text !== 'string') return '';
   // Douban titles sometimes carry invisible direction marks that break table alignment.
   return decodeHtml(stripTags(text)).replace(/[\u200b-\u200f\u202a-\u202e\u2060\ufeff]/g, '').replace(/\s+/g, ' ').trim();
 }
 
-export function normalizeTitle(title: string): string {
-  return cleanText(title).replace(/[\u200e\u200f\u202a-\u202e]/g, '').replace(/\s*\([^)]*\)\s*$/, '').trim();
+export function normalizeTitle(title: unknown): string {
+  return cleanText(title).replace(/\s*\([^)]*\)\s*$/, '').trim();
 }
 
 function escapeRegExp(text: string): string {

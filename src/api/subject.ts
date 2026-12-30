@@ -176,20 +176,15 @@ export interface SubjectReviewItem {
   url: string;
 }
 
-export interface SubjectCommentItem {
-  id: string;
-  user: string;
+export interface SubjectCommentItem extends SubjectReviewItem {
   avatar: string;
-  rating: number;
-  votes: number;
-  time: string;
-  content: string;
-  url: string;
 }
 
 export interface SubjectPaginatedResult<T> {
   items: T[];
   total: number;
+  partial?: true;
+  warnings?: string[];
 }
 
 export interface SubjectRatingStats {
@@ -214,65 +209,56 @@ function mobileReferer(kind: SubjectKind, id: string): string {
   return `https://m.douban.com/${kind}/subject/${id}/`;
 }
 
-/**
- * Get long-form reviews for a movie or book from Douban's mobile API.
- */
-export async function getSubjectReviews(
-  kind: SubjectKind,
-  subjectId: string,
-  start = 0,
-  limit = 20
-): Promise<SubjectPaginatedResult<SubjectReviewItem>> {
+function countOf(value: unknown): number {
+  return typeof value === 'number' && Number.isFinite(value) ? Math.max(0, Math.trunc(value)) : 0;
+}
+
+const POST_LABELS = { reviews: '长评', interests: '短评', annotations: '读书笔记' };
+type PostHeader = Pick<SubjectReviewItem, 'id' | 'user' | 'time'>;
+
+/** All three endpoints use the same envelope. Keep valid rows, never mistake
+ * a page of unrecognizable data for the end of the list. */
+export async function readPostPage<T>(
+  kind: SubjectKind, subjectId: string, key: keyof typeof POST_LABELS, start: number, limit: number,
+  parse: (row: Record<string, unknown>, post: PostHeader) => T | null
+): Promise<SubjectPaginatedResult<T>> {
   const id = normalizeSubjectId(subjectId, kind);
   if (!Number.isInteger(start) || start < 0) throw new Error('start 必须是非负整数');
   if (!Number.isInteger(limit) || limit <= 0) return { items: [], total: 0 };
+  const label = POST_LABELS[key];
+  const order = key === 'interests' ? '&order_by=hot' : '';
+  const url = `https://m.douban.com/rexxar/api/v2/${kind}/${id}/${key}?count=${limit}&start=${start}${order}`;
+  const data = await fetchJson<unknown>(url, { Referer: mobileReferer(kind, id) });
+  if (!isRecord(data)) throw new ResponseSchemaError(`${label}接口返回格式异常`, url);
+  const rows = data[key];
+  if (!Array.isArray(rows)) throw new ResponseSchemaError(`${label}接口返回格式异常`, url);
 
-  interface ReviewResponse {
-    total?: number;
-    reviews: Array<{
-      id?: string;
-      title?: string;
-      abstract?: string;
-      rating?: { value?: number };
-      useful_count?: number;
-      create_time?: string;
-      user?: { name?: string };
-      url?: string;
-    }>;
+  const items: T[] = [];
+  for (const row of rows) {
+    if (!isRecord(row) || (typeof row.id !== 'string' && typeof row.id !== 'number')) continue;
+    const postId = String(row.id);
+    if (!/^\d+$/.test(postId)) continue;
+    const user = isRecord(row.user) ? cleanText(row.user.name) : '';
+    const item = parse(row, { id: postId, user: user || '匿名', time: cleanText(row.create_time) });
+    if (item !== null) items.push(item);
   }
+  const total = typeof data.total === 'number' && data.total >= 0 ? countOf(data.total) : rows.length;
+  if (!items.length && (rows.length || start < total)) throw new ResponseSchemaError(`${label}接口未返回有效条目`, url);
+  if (items.length === rows.length) return { items, total };
+  return { items, total, partial: true, warnings: [`${label}中有 ${rows.length - items.length} 条无法解析`] };
+}
 
-  const url = `https://m.douban.com/rexxar/api/v2/${kind}/${id}/reviews?count=${limit}&start=${start}`;
-  const rawData = await fetchJson<unknown>(
-    url,
-    { Referer: mobileReferer(kind, id) }
-  );
-  if (!isRecord(rawData) || !Array.isArray(rawData.reviews)) {
-    throw new ResponseSchemaError('评论接口返回格式异常', url);
-  }
-  const reviews = rawData.reviews.filter(isRecord) as unknown as ReviewResponse['reviews'];
-  if (rawData.reviews.length > 0 && reviews.length === 0) {
-    throw new ResponseSchemaError('评论接口未返回有效条目', url);
-  }
-
-  const items = reviews.filter((item) => !!item.id).map((item) => ({
-    id: item.id || '',
-    user: cleanText(item.user?.name || '') || '匿名',
-    rating: typeof item.rating?.value === 'number' && Number.isFinite(item.rating.value)
-      ? Math.trunc(item.rating.value)
-      : 0,
-    votes: typeof item.useful_count === 'number' && Number.isFinite(item.useful_count)
-      ? Math.max(0, Math.trunc(item.useful_count))
-      : 0,
-    time: cleanText(item.create_time || ''),
-    content: `【${cleanText(item.title || '') || '无标题'}】${cleanText(item.abstract || '')}`,
-    url: item.url || `https://${kind}.douban.com/review/${item.id}/`
-  }));
-
-  const total = typeof rawData.total === 'number' && Number.isFinite(rawData.total) && rawData.total >= 0
-    ? rawData.total
-    : items.length;
-
-  return { items, total };
+export function getSubjectReviews(kind: SubjectKind, subjectId: string, start = 0, limit = 20): Promise<SubjectPaginatedResult<SubjectReviewItem>> {
+  return readPostPage(kind, subjectId, 'reviews', start, limit, (row, post) => {
+    const title = cleanText(row.title);
+    const summary = cleanText(row.abstract);
+    if (!title && !summary) return null;
+    return {
+      ...post, rating: isRecord(row.rating) ? countOf(row.rating.value) : 0,
+      votes: countOf(row.useful_count), content: `【${title || '无标题'}】${summary}`,
+      url: cleanText(row.url) || `https://${kind}.douban.com/review/${post.id}/`
+    };
+  });
 }
 
 /**
@@ -286,61 +272,18 @@ export async function getSubjectComments(
   start = 0,
   count = 20
 ): Promise<SubjectPaginatedResult<SubjectCommentItem>> {
-  const id = normalizeSubjectId(subjectId, kind);
-  if ((orderBy as string) !== 'hot') {
-    throw new Error('短评目前仅支持热门排序');
-  }
-  if (!Number.isInteger(start) || start < 0) throw new Error('start 必须是非负整数');
-  if (!Number.isInteger(count) || count <= 0) return { items: [], total: 0 };
-
-  interface Interest {
-    id?: string;
-    comment?: string;
-    rating?: { value?: number };
-    vote_count?: number;
-    create_time?: string;
-    user?: {
-      name?: string;
-      avatar?: string;
+  if (orderBy !== 'hot') throw new Error('短评目前仅支持热门排序');
+  return readPostPage(kind, subjectId, 'interests', start, count, (row, post) => {
+    const content = cleanText(row.comment);
+    if (!content) return null;
+    return {
+      ...post, content,
+      avatar: isRecord(row.user) ? cleanText(row.user.avatar) : '',
+      rating: isRecord(row.rating) && typeof row.rating.value === 'number' ? row.rating.value : 0,
+      votes: countOf(row.vote_count),
+      url: `https://www.douban.com/doubanapp/dispatch?uri=/${kind}/${subjectId.trim()}/interest/${post.id}`
     };
-  }
-
-  const url = `https://m.douban.com/rexxar/api/v2/${kind}/${id}/interests?count=${count}&start=${start}&order_by=hot`;
-  const rawData = await fetchJson<unknown>(
-    url,
-    { Referer: mobileReferer(kind, id) }
-  );
-  if (!isRecord(rawData) || !Array.isArray(rawData.interests)) {
-    throw new ResponseSchemaError('短评接口返回格式异常', url);
-  }
-  const interests = rawData.interests.filter(isRecord) as unknown as Interest[];
-  if (rawData.interests.length > 0 && interests.length === 0) {
-    throw new ResponseSchemaError('短评接口未返回有效条目', url);
-  }
-
-  const items = interests
-    .filter((item) => cleanText(item.comment || '').length > 0)
-    .filter((item) => !!item.id)
-    .map((item) => ({
-      id: item.id || '',
-      user: cleanText(item.user?.name || '') || '匿名',
-      avatar: item.user?.avatar || '',
-      rating: typeof item.rating?.value === 'number' && Number.isFinite(item.rating.value)
-        ? item.rating.value
-        : 0,
-      votes: typeof item.vote_count === 'number' && Number.isFinite(item.vote_count)
-        ? Math.max(0, Math.trunc(item.vote_count))
-        : 0,
-      time: cleanText(item.create_time || ''),
-      content: cleanText(item.comment || ''),
-      url: `https://www.douban.com/doubanapp/dispatch?uri=/${kind}/${id}/interest/${item.id || ''}`
-    }));
-
-  const total = typeof rawData.total === 'number' && Number.isFinite(rawData.total) && rawData.total >= 0
-    ? rawData.total
-    : items.length;
-
-  return { items, total };
+  });
 }
 
 /**

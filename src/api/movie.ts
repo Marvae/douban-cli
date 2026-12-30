@@ -10,17 +10,12 @@ import {
   type SessionReadOptions
 } from './common.js';
 import {
-  getSubjectComments,
   getSubjectRatingStats,
-  getSubjectReviews,
   listSubjectCollection,
   resolveRecommendations,
   subjectCover,
-  type SubjectCommentItem,
   type SubjectRecommendation,
-  type SubjectPaginatedResult,
-  type SubjectRatingStats,
-  type SubjectReviewItem
+  type SubjectRatingStats
 } from './subject.js';
 import { debug } from '../utils/debug.js';
 
@@ -133,10 +128,6 @@ export interface ComingItem {
   wish_count: number;
   url: string;
 }
-
-export type ReviewItem = SubjectReviewItem;
-export type CommentItem = SubjectCommentItem;
-export type PaginatedResult<T> = SubjectPaginatedResult<T>;
 
 function sanitizeList(values: unknown[]): string[] {
   const seen = new Set<string>();
@@ -534,21 +525,6 @@ export async function getNowShowing(limit = 20): Promise<NowShowingItem[]> {
   return items.map(({ id, title, rating, release_date, meta, url, cover }) => (
     { id, title, rating, release_date: release_date ?? '-', meta, url, cover }
   ));
-}
-
-/**
- * Get movie reviews (long-form) from mobile API.
- */
-export async function getReviews(movieId: string, start = 0, limit = 20): Promise<PaginatedResult<ReviewItem>> {
-  return getSubjectReviews('movie', movieId, start, limit);
-}
-
-/**
- * Get movie comments (short reviews) from mobile API.
- * The order parameter remains for compatibility and only accepts hot sorting.
- */
-export async function getComments(movieId: string, orderBy: 'hot' = 'hot', start = 0, count = 20): Promise<PaginatedResult<CommentItem>> {
-  return getSubjectComments('movie', movieId, orderBy, start, count);
 }
 
 export type RatingStats = SubjectRatingStats;

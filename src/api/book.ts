@@ -11,16 +11,13 @@ import {
 import { parseBookDetailHtml, parseBookMediaList, type ParsedBookDetail } from './book-parsers.js';
 import { searchSubjects, type SearchReadOptions } from './search.js';
 import {
-  getSubjectComments,
   getSubjectRatingStats,
-  getSubjectReviews,
   listSubjectCollection,
+  readPostPage,
   resolveRecommendations,
   type SubjectPaginatedResult,
   type SubjectRecommendation,
-  type SubjectCommentItem,
-  type SubjectRatingStats,
-  type SubjectReviewItem
+  type SubjectRatingStats
 } from './subject.js';
 import { debug } from '../utils/debug.js';
 
@@ -88,8 +85,6 @@ export interface BookNoteItem {
   url: string;
 }
 
-export type BookReviewItem = SubjectReviewItem;
-export type BookCommentItem = SubjectCommentItem;
 export type BookRatingStats = SubjectRatingStats;
 
 export const BOOK_CHART_CATEGORIES = {
@@ -364,23 +359,6 @@ export async function getBookInfo(id: string): Promise<BookDetail> {
   };
 }
 
-export function getBookComments(
-  bookId: string,
-  orderBy: 'hot' = 'hot',
-  start = 0,
-  count = 20
-): Promise<SubjectPaginatedResult<BookCommentItem>> {
-  return getSubjectComments('book', bookId, orderBy, start, count);
-}
-
-export function getBookReviews(
-  bookId: string,
-  start = 0,
-  limit = 20
-): Promise<SubjectPaginatedResult<BookReviewItem>> {
-  return getSubjectReviews('book', bookId, start, limit);
-}
-
 export function getBookRatingStats(bookId: string): Promise<BookRatingStats> {
   return getSubjectRatingStats('book', bookId);
 }
@@ -390,50 +368,15 @@ export async function getBookNotes(
   start = 0,
   limit = 20
 ): Promise<SubjectPaginatedResult<BookNoteItem>> {
-  const id = bookId.trim();
-  if (!/^\d+$/.test(id)) throw new Error('书籍 ID 必须是纯数字');
-  if (!Number.isInteger(start) || start < 0) throw new Error('start 必须是非负整数');
-  if (!Number.isInteger(limit) || limit <= 0) return { items: [], total: 0 };
-
-  interface AnnotationResponse {
-    total?: number;
-    annotations: Array<{
-      id?: string;
-      chapter?: string;
-      title?: string;
-      abstract?: string;
-      create_time?: string;
-      author?: { name?: string };
-      user?: { name?: string };
-      url?: string;
-    }>;
-  }
-
-  const url = `https://m.douban.com/rexxar/api/v2/book/${id}/annotations?count=${limit}&start=${start}`;
-  const rawData = await fetchJson<unknown>(url, {
-    Referer: `https://m.douban.com/book/subject/${id}/`
+  return readPostPage('book', bookId, 'annotations', start, limit, (row, post) => {
+    const chapter = cleanText(row.chapter) || cleanText(row.title);
+    const content = cleanText(row.abstract);
+    if (!chapter && !content) return null;
+    return {
+      ...post,
+      user: (isRecord(row.author) && cleanText(row.author.name)) || post.user,
+      chapter: chapter || '-', content,
+      url: cleanText(row.url) || `${BOOK_BASE}/annotation/${post.id}/`
+    };
   });
-  if (!isRecord(rawData) || !Array.isArray(rawData.annotations)) {
-    throw new ResponseSchemaError('读书笔记接口返回格式异常', url);
-  }
-  const annotations = rawData.annotations.filter(isRecord) as unknown as AnnotationResponse['annotations'];
-  if (rawData.annotations.length > 0 && annotations.length === 0) {
-    throw new ResponseSchemaError('读书笔记接口未返回有效条目', url);
-  }
-
-  const items = annotations.filter((item) => !!item.id).map((item) => ({
-    id: item.id || '',
-    user: cleanText(item.author?.name || item.user?.name || '') || '匿名',
-    chapter: cleanText(item.chapter || item.title || '') || '-',
-    content: cleanText(item.abstract || ''),
-    time: cleanText(item.create_time || ''),
-    url: item.url || `${BOOK_BASE}/annotation/${item.id || ''}/`
-  }));
-
-  return {
-    items,
-    total: typeof rawData.total === 'number' && Number.isFinite(rawData.total) && rawData.total >= 0
-      ? Math.trunc(rawData.total)
-      : items.length
-  };
 }
