@@ -45,6 +45,7 @@ printf '%s\n' '[{"title":"沙丘","year":2021,"type":"movie"}]' | douban resolve
 - `book info` 的 `missing` 数组列出未取得的评价人数、短评数、书评数、笔记数或电子书状态。对应字段的 `0`、`false` 只是兼容值，不能当作实际结果。
 - `rating` 的 `missing` 为 `rating` 或 `distribution` 时，分别忽略总分与人数，或星级分布与收藏统计。缺失部分的 `0` 是兼容旧版的占位值。
 - `search`、`me`、`user` 及图书版加 `--meta` 会输出对象，包含 `items`、`partial`、`warnings`、`nextStart` 和可用的 `total`。搜索续页用 `--start <nextStart>`，不要按去重后的条数推算。收藏用 `--page`。
+- `list <豆列ID> --json` 用 `next_start` 续读。退出码 `2` 表示已保留部分条目，检查 `warnings`；遇到限流或验证时先停下。
 - `export --format json` 指定文件格式；`export -o movies.csv --json` 在 stdout 返回实际写入的 `path`、`count`、`partial` 和 `warnings`，文件仍为 CSV。退出码 `2` 时读取返回的 `path`，不要把旧备份当成新结果。
 - `sync -o my-movies.json --json` 返回 `path`、`count`、`reused` 和 `partial`。成功时 `changes` 按作品 ID 计算 `added`、`updated`（状态、个人评分、短评或日期变化）和 `removed`。`partial: false` 表示本轮完成，不代表重新读取了所有旧记录。退出码 `2` 时 `path` 指向进度文件，续传仍用原来的 `-o` 路径。
 

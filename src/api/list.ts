@@ -1,4 +1,4 @@
-import { cleanText, extractNumericId, fetchHtml, fetchJson, isRecord, ResponseSchemaError } from './common.js';
+import { cleanText, extractNumericId, fetchHtml, fetchJson, isRecord, readWarning, ResponseSchemaError } from './common.js';
 import { sleep } from '../utils/timing.js';
 
 export interface DoulistItem {
@@ -141,25 +141,29 @@ export async function getDoulist(
   while (items.length < limit && cursor < total) {
     if (cursor > start) await sleep(options.delayMs ?? 1000);
     const url = `${DOULIST_API}/${id}/items?start=${cursor}&count=${Math.min(50, limit - items.length)}`;
-    let entries: unknown[];
     try {
       const data = await fetchJson<unknown>(url, headers);
-      if (!isRecord(data) || !Array.isArray(data.items) || typeof data.total !== 'number') {
+      if (!isRecord(data) || !Array.isArray(data.items) || typeof data.total !== 'number'
+        || !Number.isSafeInteger(data.total) || data.total < 0) {
         throw new ResponseSchemaError('豆列条目接口返回格式异常', url);
       }
-      entries = data.items.slice(0, limit - items.length);
+      const entries = data.items.slice(0, limit - items.length);
+      if (!entries.length && cursor < data.total) throw new ResponseSchemaError('豆列仍有条目，但返回了空页', url);
+      const before = items.length;
+      entries.forEach((item, index) => {
+        const entry = parseDoulistEntry(item, cursor + index + 1);
+        if (entry) items.push(entry);
+      });
+      const skipped = entries.length - (items.length - before);
+      if (skipped && items.length === before) throw new ResponseSchemaError('豆列页面没有可识别的条目', url);
+      if (skipped) warnings.push(`start=${cursor} 有 ${skipped} 条豆列内容无法解析`);
       total = data.total;
+      cursor += entries.length;
     } catch (error) {
       if (cursor === start) throw error;
-      warnings.push(`start=${cursor} 读取失败：${error instanceof Error ? error.message : String(error)}`);
+      warnings.push(readWarning(`start=${cursor} 读取失败`, error));
       break;
     }
-    if (entries.length === 0) break;
-    entries.forEach((item, index) => {
-      const entry = parseDoulistEntry(item, cursor + index + 1);
-      if (entry) items.push(entry);
-    });
-    cursor += entries.length;
   }
 
   return {

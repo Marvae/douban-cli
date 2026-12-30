@@ -16,7 +16,7 @@ export function registerListCommands(program: Command): void {
     .description('读取豆列（ID 或链接），不带参数看热门豆列')
     .option('-n, --limit <n>', `返回数量（豆列内容最多 ${MAX_DOULIST_ITEMS}）`, '20')
     .option('-s, --start <n>', '豆列内容起始偏移', '0')
-    .option('--json', '以 JSON 输出')
+    .option('--json', '以 JSON 输出；部分结果有 partial 和 warnings，退出码 2')
     .action(withErrorHandler((args) => ({
       command: 'list',
       ...(args[0] ? { target: `豆列: ${String(args[0])}` } : {}),
@@ -45,6 +45,7 @@ export function registerListCommands(program: Command): void {
       const start = parseNonNegativeInt(opts.start, '--start', 0);
       const result = await withSpinner('正在读取豆列...', () => getDoulist(doulist, { start, limit }), !opts.json);
       printWarnings(result.warnings);
+      if (result.partial) process.exitCode = 2;
       if (opts.json) {
         console.log(JSON.stringify(result, null, 2));
         return;

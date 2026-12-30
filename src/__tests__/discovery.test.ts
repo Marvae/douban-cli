@@ -35,6 +35,22 @@ describe('discovery', () => {
     expect(() => parseDoulistId('https://evil.example/doulist/1/')).toThrow('豆列必须是');
   });
 
+  it('distinguishes an empty doulist from a stalled page and retains a partial prefix', async () => {
+    const info = () => Response.json({ title: '示例' });
+    const stalled = () => Response.json({ total: 4, items: [] });
+    vi.stubGlobal('fetch', vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(info()).mockResolvedValueOnce(Response.json({ total: 0, items: [] }))
+      .mockResolvedValueOnce(info()).mockResolvedValueOnce(stalled())
+      .mockResolvedValueOnce(info()).mockResolvedValueOnce(Response.json({ total: 4, items: [
+        { type: 'book', target_id: '5', title: '示例', url: 'https://book.douban.com/subject/5/' }, null
+      ] })).mockResolvedValueOnce(stalled()));
+    await expect(getDoulist('42')).resolves.toMatchObject({ items: [], partial: false, next_start: null });
+    await expect(getDoulist('42')).rejects.toMatchObject({ code: 'SCHEMA_MISMATCH' });
+    const partial = await getDoulist('42', { delayMs: 0 });
+    expect(partial).toMatchObject({ items: [{ id: '5' }], partial: true, next_start: 2 });
+    expect(partial.warnings).toHaveLength(2);
+  });
+
   it('parses the recommendation block of movie and book pages only', () => {
     const block = (kind: string, id: string, title: string) =>
       `<dl><dt><a href="https://${kind}.douban.com/subject/${id}/?from=subject-page"><img/></a></dt>
