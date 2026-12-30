@@ -59,59 +59,29 @@ function extraField(value: string | undefined): string | undefined {
   return value && value !== '-' ? value : undefined;
 }
 
-function bookTitleKey(title: string): string {
-  return title.toLowerCase().split(/\s*[:：]/, 1)[0];
-}
-
 function movieCandidate(item: SearchItem): ResolveCandidate {
-  const meta = [
-    item.type === 'tv' ? '剧集' : '电影',
-    item.year,
-    extraField(item.meta)
-  ].filter((value): value is string => Boolean(value)).join(' · ');
-  return {
-    id: item.id,
-    title: item.title,
-    rating: item.rating,
-    rating_count: item.rating_count ?? 0,
-    meta: meta || '-'
-  };
+  const meta = [item.type === 'tv' ? '剧集' : '电影', item.year, extraField(item.meta)].filter(Boolean).join(' · ');
+  return { ...item, meta };
 }
 
 /** Exact title, then (books only) the part before a subtitle; movies skip that — sequels use a colon too. */
-function matchingChoices(kind: SubjectKind, query: string, candidates: ResolveCandidate[]): {
-  choices: ResolveCandidate[];
-  sameTitle: boolean;
-} {
+function matchingChoices(kind: SubjectKind, query: string, candidates: ResolveCandidate[]) {
   const wanted = query.toLowerCase();
-  const exact = candidates.filter((item) => item.title.toLowerCase() === wanted);
-  if (exact.length > 0) return { choices: exact, sameTitle: true };
-  if (kind === 'book') {
-    const prefix = candidates.filter((item) => bookTitleKey(item.title) === wanted);
-    if (prefix.length > 0) return { choices: prefix, sameTitle: true };
+  let matches = candidates.filter(item => item.title.toLowerCase() === wanted);
+  if (!matches.length && kind === 'book') {
+    matches = candidates.filter(item => item.title.toLowerCase().split(/\s*[:：]/, 1)[0] === wanted);
   }
-  return { choices: candidates, sameTitle: false };
+  return matches;
 }
 
-function formatChoiceExtras(item: ResolveCandidate): string {
-  return [
-    extraField(item.rating),
-    item.rating_count > 0 ? `${compactNumber(item.rating_count)}人评价` : undefined,
-    extraField(item.meta)
-  ].filter((value): value is string => Boolean(value)).join(' · ');
-}
+type Label = Pick<ResolvedSubject, 'id' | 'title' | 'rating' | 'meta'> & { rating_count?: number };
 
-function formatChoice(item: ResolveCandidate, withTitle: boolean): string {
-  const extras = formatChoiceExtras(item);
-  if (withTitle) {
-    const label = subjectLabel(item.id, item.title);
-    return extras ? `${label} ${extras}` : label;
-  }
-  return extras ? `${extras}  ${item.id}` : item.id;
-}
-
-function sameTitleNoun(kind: SubjectKind, count: number): string {
-  return kind === 'book' ? `${count} 个版本` : `${count} 部同名作品`;
+export function formatResolvedLabel(item: Label, withTitle = true): string {
+  const votes = item.rating_count && item.rating_count > 0 ? `${compactNumber(item.rating_count)}人评价` : '';
+  const extras = [extraField(item.rating), votes, extraField(item.meta)].filter(Boolean).join(' · ');
+  return withTitle
+    ? [subjectLabel(item.id, item.title), extras].filter(Boolean).join(' ')
+    : [extras, item.id].filter(Boolean).join('  ');
 }
 
 async function askChoiceIndex(count: number, required = false): Promise<number | null> {
@@ -123,16 +93,6 @@ async function askChoiceIndex(count: number, required = false): Promise<number |
     if (Number.isInteger(index) && index >= 1 && index <= count) return index - 1;
     console.error(`请输入 1-${count} 的编号`);
   }
-}
-
-/**
- * Label used in match lines and write confirmations: title, id, rating and edition.
- */
-export function formatResolvedLabel(subject: Pick<ResolvedSubject, 'id' | 'title' | 'rating' | 'meta'>): string {
-  const extras = [extraField(subject.rating), extraField(subject.meta)];
-  const suffix = extras.filter((value): value is string => Boolean(value)).join(' · ');
-  const label = subjectLabel(subject.id, subject.title);
-  return suffix ? `${label} ${suffix}` : label;
 }
 
 export type SubjectRef = { id: string } | { isbn: string };
@@ -170,31 +130,31 @@ async function pickResolved(
   quiet: boolean,
   options: ResolveOptions
 ): Promise<ResolvedSubject> {
-  const { choices, sameTitle } = matchingChoices(kind, query, candidates);
-  if (choices.length === 0) throw new Error(`未找到${NOUN[kind]}：${query}`);
+  if (!candidates.length) throw new Error(`未找到${NOUN[kind]}：${query}`);
+  const matches = matchingChoices(kind, query, candidates);
+  const sameTitle = matches.length > 0;
+  const choices = sameTitle ? matches : candidates;
+  const label = sameTitle
+    ? `《${choices[0].title}》有 ${choices.length} ${kind === 'book' ? '个版本' : '部同名作品'}`
+    : `未找到与“${query}”完全同名的${NOUN[kind]}`;
 
   const shouldPrompt = !quiet && options.prompt !== false && canPrompt()
     && (choices.length > 1 || (options.requireChoice && !sameTitle));
   let index = 0;
 
   if (shouldPrompt) {
-    const header = sameTitle
-      ? `🔎 《${choices[0].title}》有 ${sameTitleNoun(kind, choices.length)}：`
-      : `🔎 未找到与“${query}”完全同名的${NOUN[kind]}，搜索结果：`;
-    console.error(`\n${header}`);
+    console.error(`\n🔎 ${label}${sameTitle ? '' : '，搜索结果'}：`);
     choices.forEach((item, choiceIndex) => {
-      console.error(`  ${choiceIndex + 1}  ${formatChoice(item, item.title !== query)}`);
+      console.error(`  ${choiceIndex + 1}  ${formatResolvedLabel(item, item.title !== query)}`);
     });
     const selected = await askChoiceIndex(choices.length, options.requireChoice);
     if (selected === null) throw new CliArgumentError('已取消');
     index = selected;
   } else if (choices.length > 1) {
-    const message = sameTitle
-      ? `《${choices[0].title}》有 ${sameTitleNoun(kind, choices.length)}，请指定其中一个`
-      : `未找到与“${query}”完全同名的${NOUN[kind]}，请从搜索结果中指定`;
-    throw new AmbiguousMatchError(message, choices.map(toMatch));
+    const hint = sameTitle ? '请指定其中一个' : '请从搜索结果中指定';
+    throw new AmbiguousMatchError(`${label}，${hint}`, choices.map(toMatch));
   } else if (!sameTitle) {
-    const message = `未找到与“${query}”完全同名的${NOUN[kind]}，已匹配 ${formatChoice(choices[0], true)}`;
+    const message = `${label}，已匹配 ${formatResolvedLabel(choices[0])}`;
     if (quiet) printWarnings([message]);
     else console.log(`\n🔎 ${message}`);
   }
@@ -206,10 +166,6 @@ async function pickResolved(
   return resolved;
 }
 
-/**
- * What the user typed as a subject: an ID, an ISBN for books (resolved
- * exactly) or a title (the best search match, printed unless quiet).
- */
 export async function resolveSubject(
   kind: SubjectKind,
   input: string,

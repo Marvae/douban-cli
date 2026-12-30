@@ -134,12 +134,6 @@ function escapeRegExp(text: string): string {
   return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
-export function extractNumericId(url: string, kind: 'subject' | 'celebrity' | 'doulist' | 'personage'): string {
-  const regex = new RegExp(`/${kind}/(\\d+)/`);
-  const match = url.match(regex);
-  return match ? match[1] : '';
-}
-
 export function extractField(infoHtml: string, label: string): string {
   const pattern = new RegExp(
     `<span[^>]*class="pl"[^>]*>\\s*${escapeRegExp(label)}\\s*[:：]?\\s*<\\/span>\\s*:?\\s*([\\s\\S]*?)(?:<br\\/?\\s*>|<\\/span>\\s*<br\\/?\\s*>)`,
