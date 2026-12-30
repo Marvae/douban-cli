@@ -34,6 +34,16 @@ douban stats --year 2026          # 观影统计，读书用 book stats
 
 **只有退出码 `0` 才表示目标文件已更新。** 读取中断或条数被截断时，退出码为 `2`，结果另存为 `movies.partial.json` 等文件，原文件不动。退出码 `1` 表示失败。JSON 文件中可查 `metadata.partial` 和 `metadata.warnings`。
 
+## 离线查片单和书单
+
+```bash
+douban library movies.json --wish                      # 从想看里找片
+douban library movies.json --year 2025 --min-rating 4  # 2025 年标记、自己打了四星以上
+douban library books.json 科幻 --comments             # 搜标题和短评
+```
+
+直接读 `export` 的 JSON，不联网，不需要登录。电影和图书都用 `library`。默认只搜标题，短评需加 `--comments` 才会搜索和显示。精简版不含短评和标记日期。`--json` 返回匹配总数 `total` 和当前页，`hasMore` 为真时用 `--page` 翻页。来源文件不完整时仍可查，退出码为 `2`。
+
 ## 修改一条记录
 
 ```bash

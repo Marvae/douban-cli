@@ -30,6 +30,8 @@ description: >-
 
 ### 备份和回顾
 
+已有本机 JSON 备份时，优先用 `library <路径> [关键词] --json` 筛选片单或书单，按需加 `--wish`、`--year`（标记年份）、`--min-rating`。看 `exported_at` 和 `total`，不要把一页当作全部。需要读个人短评才加 `--comments`。
+
 用 `stats --year <年份>` 或 `book stats` 做年度统计。备份用 `export -o <路径>` 或 `book export`，按用户指定位置保存。只要看过或读过用 `--watched` 或 `--read`。`--json` 返回实际保存的 `path`，退出码 `2` 表示另存了部分结果，原文件可能是旧备份。分享前确认范围；`--brief` 省略短评等字段，但仍可能有私密条目。只取匿名可见的记录需指定用户 ID 并加 `--anonymous`。
 
 ### 标记和评分

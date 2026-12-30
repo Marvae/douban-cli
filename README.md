@@ -49,6 +49,7 @@ douban book info 9787536692930  # 用 ISBN 查《三体》
 douban login
 douban export -o movies.json    # 备份片单
 douban book export -o books.csv # 备份书单
+douban library movies.json --wish # 离线查备份里的想看
 ```
 
 ### 批量补标：AI 整理，你来确认
