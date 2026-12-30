@@ -2,6 +2,8 @@ export interface PaginationPage<T> {
   items: T[];
   total?: number;
   hasMore: boolean;
+  /** Current page is incomplete. Advancing by a full page would skip entries. */
+  interrupted?: boolean;
 }
 
 interface ReadlineLike {
@@ -34,8 +36,9 @@ export async function withPagination<T>({
 }: PaginationOptions<T>): Promise<void> {
   // Non-interactive mode renders exactly one page and says how to get the next.
   if (!interactive) {
-    const { items, total, hasMore } = await fetchPage(startPage);
+    const { items, total, hasMore, interrupted } = await fetchPage(startPage);
     renderPage(items, startPage, total, hasMore);
+    if (interrupted) return;
     writeMessage(hasMore ? `\n还有更多，加 --page ${startPage + 1} 查看下一页` : '\n已到最后一页');
     return;
   }
@@ -67,7 +70,7 @@ export async function withPagination<T>({
   const render = async (): Promise<PaginationPage<T>> => {
     const result = await loadPage(page);
     renderPage(result.items, page, result.total, result.hasMore);
-    if (!result.hasMore) writeMessage('\n已到最后一页');
+    if (!result.hasMore && !result.interrupted) writeMessage('\n已到最后一页');
     return result;
   };
 
@@ -86,7 +89,7 @@ export async function withPagination<T>({
     }
 
     let running = true;
-    while (running) {
+    while (running && !current.interrupted) {
       let answer: string;
       try {
         answer = (await question(buildPrompt(current))).trim().toLowerCase();

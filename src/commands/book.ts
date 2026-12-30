@@ -13,13 +13,10 @@ import {
 import { getOptionalSessionCookies } from '../auth/index.js';
 import { CliArgumentError, printWarnings, withErrorHandler } from '../utils/error.js';
 import {
-  getPageRange,
-  pageToOffset,
   parseNonNegativeInt,
   parsePositiveInt,
   parsePositiveIntAtMost
 } from '../utils/parsing.js';
-import { withPagination } from '../ui/pagination.js';
 import { withSpinner } from '../ui/spinner.js';
 import {
   compactNumber,
@@ -29,7 +26,7 @@ import {
   type TableColumn
 } from '../ui/output.js';
 import { bookIsbn, resolveSubject } from './resolve.js';
-import { registerSubjectCommands } from './subject.js';
+import { registerSubjectCommands, registerTop250 } from './subject.js';
 
 function renderBookList(items: BookItem[], heading: string, offset = 0): void {
   console.log(`\n${heading}\n`);
@@ -51,46 +48,6 @@ function renderBookList(items: BookItem[], heading: string, offset = 0): void {
   ]);
 }
 
-function registerTop250Command(book: Command, name: 'hot' | 'top250'): void {
-  const legacy = name === 'hot';
-  book
-    .command(name, { hidden: legacy })
-    .description(legacy ? '获取热门书籍（兼容旧版，等同 Top250）' : '豆瓣图书 Top250')
-    .option('-p, --page <n>', '页码（从 1 开始）', '1')
-    .option('-n, --limit <n>', '每页数量', '25')
-    .option('--json', '以 JSON 输出')
-    .action(withErrorHandler({
-      command: `book ${name}`,
-      suggestion: '可尝试：douban book top250 -n 10 --page 2'
-    }, async (opts) => {
-      const total = 250;
-      const limit = parsePositiveIntAtMost(opts.limit, '--limit', 25, total);
-      const page = parsePositiveIntAtMost(opts.page, '--page', 1, Math.ceil(total / limit));
-      const load = (currentPage: number, spinner: boolean) => withSpinner(
-        '正在获取图书 Top250...',
-        () => getBookTop250(pageToOffset(currentPage, limit), limit),
-        spinner
-      );
-
-      if (opts.json) {
-        console.log(JSON.stringify(await load(page, false), null, 2));
-        return;
-      }
-      await withPagination({
-        startPage: page,
-        pageSize: limit,
-        fetchPage: async (currentPage) => {
-          const items = await load(currentPage, true);
-          return { items, total, hasMore: pageToOffset(currentPage, limit) + items.length < total };
-        },
-        renderPage: (items, currentPage) => {
-          const { from, to } = getPageRange(currentPage, limit, items.length);
-          renderBookList(items, `📚 豆瓣图书 Top250 · 第 ${from}-${to} 本`, pageToOffset(currentPage, limit));
-        }
-      });
-    }));
-}
-
 export function registerBookCommands(program: Command): Command {
   const book = program
     .command('book')
@@ -99,8 +56,8 @@ export function registerBookCommands(program: Command): Command {
     .description('豆瓣图书：榜单、搜索、详情、评分、短评、书评、笔记、书单与写入')
     .helpCommand(false);
 
-  registerTop250Command(book, 'hot');
-  registerTop250Command(book, 'top250');
+  registerTop250(book.command('hot', { hidden: true }), 'book', getBookTop250, renderBookList);
+  registerTop250(book.command('top250'), 'book', getBookTop250, renderBookList);
   book
     .command('chart [category]')
     .addHelpText('after', `\n分类：${Object.keys(BOOK_CHART_CATEGORIES).join('、')}`)

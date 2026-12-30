@@ -1,4 +1,4 @@
-import type { Command } from 'commander';
+import { Option, type Command } from 'commander';
 import { getBookNotes } from '../api/book.js';
 import {
   getSubjectComments, getSubjectRatingStats, getSubjectReviews,
@@ -9,8 +9,54 @@ import { truncateDisplay } from '../ui/text.js';
 import { withPagination } from '../ui/pagination.js';
 import { withSpinner } from '../ui/spinner.js';
 import { printWarnings, withErrorHandler } from '../utils/error.js';
-import { getPageRange, pageToOffset, parsePositiveInt } from '../utils/parsing.js';
+import { getPageRange, pageToOffset, parsePositiveInt, parsePositiveIntAtMost } from '../utils/parsing.js';
 import { resolveSubject } from './resolve.js';
+
+export function registerTop250<T>(
+  command: Command, kind: SubjectKind,
+  read: (start: number, limit: number, warnings: string[]) => Promise<T[]>,
+  render: (items: T[], heading: string, offset: number) => void
+): void {
+  const movie = kind === 'movie';
+  const prefix = movie ? '' : 'book ';
+  const label = movie ? '豆瓣电影 Top250' : '豆瓣图书 Top250';
+  command.description(label)
+    .option('-p, --page <n>', '页码（从 1 开始）', '1')
+    .option('-n, --limit <n>', '每页数量', '25')
+    .option('--json', '以 JSON 数组输出')
+    .addOption(new Option('--meta', 'JSON 附页码、完整性和警告，中断时退出码 2').implies({ json: true }))
+    .action(withErrorHandler({ command: prefix + command.name(), suggestion: `可尝试：douban ${prefix}top250 -n 10 --page 2` }, async opts => {
+      const total = 250;
+      const limit = parsePositiveIntAtMost(opts.limit, '--limit', 25, total);
+      const page = parsePositiveIntAtMost(opts.page, '--page', 1, Math.ceil(total / limit));
+      const load = async (current: number) => {
+        const start = pageToOffset(current, limit);
+        const warnings: string[] = [];
+        const items = await withSpinner(`正在获取${label}...`, () => read(start, limit, warnings), !opts.json);
+        if (!warnings.length && items.length < Math.min(limit, total - start)) warnings.push('本页榜单条目不足');
+        printWarnings(warnings);
+        const partial = warnings.length > 0;
+        if (partial) process.exitCode = 2;
+        return { items, page: current, limit, total, partial, warnings, hasMore: start + items.length < total };
+      };
+      if (opts.json) {
+        const result = await load(page);
+        console.log(JSON.stringify(opts.meta ? result : result.items, null, 2));
+        return;
+      }
+      await withPagination({
+        startPage: page, pageSize: limit,
+        fetchPage: async current => {
+          const result = await load(current);
+          return { ...result, interrupted: result.partial };
+        },
+        renderPage: (items, current) => {
+          const { from, to } = getPageRange(current, limit, items.length);
+          render(items, `${movie ? '🎬' : '📚'} ${label} · 第 ${from}-${to} ${movie ? '部' : '本'}`, pageToOffset(current, limit));
+        }
+      });
+    }));
+}
 
 function showRating(kind: SubjectKind, stats: SubjectRatingStats): void {
   const score = stats.missing === 'rating' ? '' : ` (${stats.value}分，${compactNumber(stats.count)}人评价)`;

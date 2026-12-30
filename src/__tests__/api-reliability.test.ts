@@ -41,6 +41,19 @@ describe('movie and book sources', () => {
       .toEqual(['?start=0&count=50', '?start=50&count=10']);
   });
 
+  it.each(['movie', 'book'] as const)('retains the %s Top250 prefix when the next request is rate limited', async kind => {
+    const first = Array.from({ length: 50 }, (_, i) => ({ id: i + 1, title: `Item ${i + 1}` }));
+    const fetchMock = vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(Response.json({ start: 0, total: 250, subject_collection_items: first }))
+      .mockResolvedValueOnce(new Response('busy', { status: 429 }));
+    vi.stubGlobal('fetch', fetchMock);
+    const warnings: string[] = [];
+    const read = kind === 'movie' ? getTop250 : getBookTop250;
+    expect(await read(0, 100, warnings)).toHaveLength(50);
+    expect(warnings).toHaveLength(1);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
   it('rejects an empty collection page that claims more items', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => Response.json({ start: 0, total: 250, subject_collection_items: [] })));
     await expect(getTop250(0, 10)).rejects.toMatchObject({ code: 'SCHEMA_MISMATCH' });

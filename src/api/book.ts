@@ -145,10 +145,10 @@ function normalizeCount(value: unknown): number | undefined {
 }
 
 /** Douban Book Top250 from the public mobile collection. */
-export async function getBookTop250(start = 0, limit = 20): Promise<BookItem[]> {
+export async function getBookTop250(start = 0, limit = 20, warnings?: string[]): Promise<BookItem[]> {
   if (!Number.isInteger(start) || start < 0) throw new Error('start 必须是非负整数');
   if (!Number.isInteger(limit) || limit <= 0) return [];
-  return listSubjectCollection('book', 'book_top250', start, Math.min(limit, 250 - start));
+  return listSubjectCollection('book', 'book_top250', start, Math.min(limit, 250 - start), warnings);
 }
 
 /**

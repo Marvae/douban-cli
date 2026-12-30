@@ -22,6 +22,19 @@ function createReadline(answers: string[]) {
 }
 
 describe('pagination', () => {
+  it.each([true, false])('stops on an interrupted page without skipping ahead (interactive: %s)', async interactive => {
+    const { readline, question } = createReadline(['n']);
+    const renderPage = vi.fn();
+    const writeMessage = vi.fn();
+    await withPagination({
+      fetchPage: async () => ({ items: ['a'], hasMore: true, interrupted: true }),
+      renderPage, writeMessage, interactive, createReadline: () => readline
+    });
+    expect(renderPage).toHaveBeenCalledOnce();
+    expect(question).not.toHaveBeenCalled();
+    expect(writeMessage).not.toHaveBeenCalled();
+  });
+
   it('loads one page and exits when the user enters q', async () => {
     const { readline, question, close } = createReadline(['q']);
     const fetchPage = vi.fn().mockResolvedValue({ items: ['a'], total: 2, hasMore: true });

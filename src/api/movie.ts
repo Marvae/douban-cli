@@ -462,10 +462,10 @@ export interface Top250Item {
   url: string;
 }
 
-export async function getTop250(start = 0, limit = 25): Promise<Top250Item[]> {
+export async function getTop250(start = 0, limit = 25, warnings?: string[]): Promise<Top250Item[]> {
   if (!Number.isInteger(start) || start < 0) throw new Error('start 必须是非负整数');
   if (!Number.isInteger(limit) || limit <= 0) return [];
-  const items = await listSubjectCollection('movie', 'movie_top250', start, Math.min(limit, 250 - start));
+  const items = await listSubjectCollection('movie', 'movie_top250', start, Math.min(limit, 250 - start), warnings);
   return items.map((item) => {
     // card_subtitle: 1994 / 美国 / 剧情 犯罪 / 弗兰克·德拉邦特 / 蒂姆·罗宾斯 摩根·弗里曼
     const parts = item.meta.split('/').map((part) => part.trim());
@@ -517,9 +517,9 @@ export async function getComing(limit = 20): Promise<ComingItem[]> {
  * Movies now showing nationwide, from the public mobile collection. The
  * city-specific cinema pages require verification for anonymous clients.
  */
-export async function getNowShowing(limit = 20): Promise<NowShowingItem[]> {
+export async function getNowShowing(limit = 20, warnings?: string[]): Promise<NowShowingItem[]> {
   if (!Number.isInteger(limit) || limit <= 0) return [];
-  const items = await listSubjectCollection('movie', 'movie_showing', 0, limit);
+  const items = await listSubjectCollection('movie', 'movie_showing', 0, limit, warnings);
   return items.map(({ id, title, rating, release_date, meta, url, cover }) => (
     { id, title, rating, release_date: release_date ?? '-', meta, url, cover }
   ));

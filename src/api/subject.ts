@@ -65,18 +65,25 @@ export async function listSubjectCollection(
   kind: SubjectKind,
   collection: string,
   start: number,
-  limit: number
+  limit: number,
+  warnings?: string[]
 ): Promise<CollectionSubject[]> {
   const results: CollectionSubject[] = [];
   let cursor = start;
   while (results.length < limit) {
-    const { items, total } = await getSubjectCollection(kind, collection, cursor, Math.min(50, limit - results.length));
-    if (items.length === 0 && cursor < total) {
-      throw new ResponseSchemaError('移动榜单未返回条目', `https://m.douban.com/subject_collection/${collection}`);
+    try {
+      const { items, total } = await getSubjectCollection(kind, collection, cursor, Math.min(50, limit - results.length));
+      if (items.length === 0 && cursor < total) {
+        throw new ResponseSchemaError('移动榜单未返回条目', `https://m.douban.com/subject_collection/${collection}`);
+      }
+      results.push(...items);
+      cursor += items.length;
+      if (cursor >= total) break;
+    } catch (error) {
+      if (!results.length || !warnings) throw error;
+      warnings.push(readWarning(`榜单从第 ${cursor + 1} 项起读取失败`, error));
+      break;
     }
-    results.push(...items);
-    cursor += items.length;
-    if (items.length === 0 || cursor >= total) break;
   }
   return results.slice(0, limit);
 }

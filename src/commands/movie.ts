@@ -14,8 +14,6 @@ import { getTrending, getWeeklyChart, TRENDING_LIMIT, WEEKLY_LIMIT, type WeeklyC
 import { getOptionalSessionCookies } from '../auth/index.js';
 import { CliArgumentError, printWarnings, withErrorHandler } from '../utils/error.js';
 import {
-  getPageRange,
-  pageToOffset,
   parseNonNegativeInt,
   parsePositiveInt,
   parsePositiveIntAtMost
@@ -27,9 +25,8 @@ import {
   idColumn,
   renderTable
 } from '../ui/output.js';
-import { withPagination } from '../ui/pagination.js';
 import { resolveSubject } from './resolve.js';
-import { registerSubjectCommands } from './subject.js';
+import { registerSubjectCommands, registerTop250 } from './subject.js';
 
 const TV_TAGS = ['热门', '美剧', '英剧', '日剧', '韩剧', '国产剧', '综艺', '最新'] as const;
 
@@ -217,68 +214,23 @@ export function registerMovieCommands(program: Command): void {
       }
     }));
 
-  program
-    .command('top250')
-    .helpGroup('电影:')
-    .description('豆瓣电影 Top250')
-    .option('-p, --page <n>', '页码（从 1 开始）', '1')
-    .option('-n, --limit <n>', '每页数量', '25')
-    .option('--json', '以 JSON 输出')
-    .action(withErrorHandler({
-      command: 'top250',
-      suggestion: '可尝试：douban top250 -n 10 --page 2'
-    }, async (opts) => {
-      const total = 250;
-      const limit = parsePositiveIntAtMost(opts.limit, '--limit', 25, total);
-      const page = parsePositiveIntAtMost(opts.page, '--page', 1, Math.ceil(total / limit));
-
-      if (opts.json) {
-        const start = pageToOffset(page, limit);
-        const items = await withSpinner(
-          '正在获取豆瓣 Top 250...',
-          () => getTop250(start, limit),
-          false
-        );
-        console.log(JSON.stringify(items, null, 2));
-        return;
-      }
-
-      await withPagination({
-        startPage: page,
-        pageSize: limit,
-        fetchPage: async (currentPage) => {
-          const start = pageToOffset(currentPage, limit);
-          const items = await withSpinner(
-            '正在获取豆瓣 Top 250...',
-            () => getTop250(start, limit),
-            true
-          );
-          return {
-            items,
-            total,
-            hasMore: start + items.length < total
-          };
-        },
-        renderPage: (items, currentPage) => {
-          const { from, to } = getPageRange(currentPage, limit, items.length);
-
-          console.log(`\n🎬 豆瓣电影 Top250 · 第 ${from}-${to} 部\n`);
-          renderTable(items, [
-            { header: '#', value: (item) => String(item.rank), minWidth: 3 },
-            { header: '片名', value: (item) => item.title, minWidth: 14 },
-            { header: '年份', value: (item) => item.year || '-', minWidth: 4 },
-            { header: '评分', value: (item) => item.rating || '-', minWidth: 4 },
-            { header: '导演', value: (item) => item.director, maxWidth: 20 },
-            idColumn()
-          ]);
-        }
-      });
-    }));
+  registerTop250(program.command('top250').helpGroup('电影:'), 'movie', getTop250, (items, heading) => {
+    console.log(`\n${heading}\n`);
+    renderTable(items, [
+      { header: '#', value: (item) => String(item.rank), minWidth: 3 },
+      { header: '片名', value: (item) => item.title, minWidth: 14 },
+      { header: '年份', value: (item) => item.year || '-', minWidth: 4 },
+      { header: '评分', value: (item) => item.rating || '-', minWidth: 4 },
+      { header: '导演', value: (item) => item.director, maxWidth: 20 },
+      idColumn()
+    ]);
+  });
 
   program
     .command('now')
     .helpGroup('电影:')
     .description('正在热映（全国）')
+    .addOption(new Option('--meta', 'JSON 附完整性和警告，中断时退出码 2').implies({ json: true }))
     .option('-n, --limit <n>', '返回数量', '20')
     .option('--json', '以 JSON 输出')
     .action(withErrorHandler({
@@ -286,10 +238,13 @@ export function registerMovieCommands(program: Command): void {
       suggestion: '可尝试：douban now -n 10'
     }, async (opts) => {
       const limit = parsePositiveInt(opts.limit, '--limit', 20);
-      const items = await withSpinner('正在获取正在热映电影...', () => getNowShowing(limit), !opts.json);
-
+      const warnings: string[] = [];
+      const items = await withSpinner('正在获取正在热映电影...', () => getNowShowing(limit, warnings), !opts.json);
+      const partial = warnings.length > 0;
+      printWarnings(warnings);
+      if (partial) process.exitCode = 2;
       if (opts.json) {
-        console.log(JSON.stringify(items, null, 2));
+        console.log(JSON.stringify(opts.meta ? { items, partial, warnings } : items, null, 2));
       } else {
         console.log('\n🍿 正在热映\n');
         renderTable(items, [
