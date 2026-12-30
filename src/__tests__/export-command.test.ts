@@ -92,6 +92,28 @@ describe('export', () => {
     expect(written()).toContain(`"'=HYPERLINK(""x"")"`);
   });
 
+  it.each(['json', 'csv', 'md'])('keeps private fields out of brief %s files and reads anonymously on request', async ext => {
+    mocks.getPage.mockResolvedValueOnce(page([entry('7', '2025-12-01', { comment: 'private note', cover: 'private link' })]));
+    await run('export', 'alice', '--watched', '--anonymous', '--brief', '-o', `movies.${ext}`);
+    expect(mocks.ensureAuth).not.toHaveBeenCalled();
+    expect(mocks.getOptionalSessionCookies).not.toHaveBeenCalled();
+    expect(mocks.getPage).toHaveBeenCalledOnce();
+    expect(mocks.getPage).toHaveBeenCalledWith(expect.objectContaining({ status: 'collect', userId: 'alice' }), undefined);
+    expect(written()).toContain('Title 7');
+    expect(written()).not.toMatch(/private|alice|2025-12-01/);
+  });
+
+  it('reports the actual partial path without exposing the account in a brief file', async () => {
+    mocks.getPage.mockResolvedValueOnce(page([entry('7')], 1, { partial: true, warnings: ['error reading /people/alice/'] }));
+    await run('book', 'export', '--read', '--json', '--brief', '-o', 'books.json');
+    expect(mocks.getPage).toHaveBeenCalledOnce();
+    expect(JSON.parse(String(vi.mocked(console.log).mock.calls[0][0]))).toMatchObject({
+      partial: true, count: 1, path: path.resolve('books.partial.json')
+    });
+    expect(written()).not.toContain('alice');
+    expect(process.exitCode).toBe(2);
+  });
+
   it('keeps earlier statuses when a later one fails or is cut short by the limit', async () => {
     mocks.getPage
       .mockResolvedValueOnce(page([entry('1'), entry('2')], 2))
@@ -138,6 +160,8 @@ describe('export', () => {
 
   it.each([
     [['export', '-o', 'x.txt', '--format', 'xml'], '--format 仅支持'],
+    [['export', '--anonymous', '-o', 'x.json'], '指定用户 ID'],
+    [['export', '--watched', '--wish', '-o', 'x.json'], '不能同时使用'],
     [['book', 'export', '--wish', '--reading', '-o', 'x.json'], '不能同时使用']
   ])('rejects %j before reading or writing', async (args, message) => {
     await run(...args);

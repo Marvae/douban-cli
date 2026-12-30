@@ -13,7 +13,7 @@ import { csvRow } from '../utils/csv.js';
 import { CliArgumentError, printWarnings, withErrorHandler } from '../utils/error.js';
 import { parsePositiveInt, parsePositiveIntAtMost } from '../utils/parsing.js';
 import { parseDelaySeconds, sleep } from '../utils/timing.js';
-import { pickStatuses, resolveCollectionTarget } from './collection.js';
+import { pickStatuses, resolveCollectionTarget, type StatusOptions } from './collection.js';
 
 type ExportFormat = 'json' | 'csv' | 'markdown';
 
@@ -103,35 +103,41 @@ function serializeCollection(
   format: ExportFormat,
   kind: SubjectKind,
   userId: string,
-  sections: CollectionSection[]
+  sections: CollectionSection[],
+  brief: boolean
 ): string {
   if (format === 'json') {
-    const entries = sections.flatMap(({ status, items }) => items.map(item => ({ ...item, status })));
+    const entries = sections.flatMap(({ status, items }) => items.map(item => brief
+      ? { id: item.id, title: item.title, status, rating: item.rating }
+      : { ...item, status }));
+    const warnings = sections.flatMap(section => brief && section.partial
+      ? [`${STATUS_LABELS[kind][section.status]}：导出不完整`] : section.warnings);
     return `${JSON.stringify({
       metadata: {
         kind,
-        userId,
+        ...(brief ? { brief: true } : { userId }),
         exported_at: new Date().toISOString(),
         count: entries.length,
         partial: sections.some((section) => section.partial),
-        warnings: sections.flatMap((section) => section.warnings)
+        warnings
       },
       items: entries
     }, null, 2)}\n`;
   }
   if (format === 'csv') {
-    const rows = [csvRow(['id', 'title', 'status', 'rating', 'date', 'comment', 'url'])];
+    const rows = [csvRow(['id', 'title', 'status', 'rating', ...(brief ? [] : ['date', 'comment', 'url'])])];
     for (const { status, items } of sections) {
-      for (const item of items) rows.push(csvRow([item.id, item.title, status, item.rating || '', item.date, item.comment, item.url]));
+      for (const item of items) rows.push(csvRow([item.id, item.title, status, item.rating || '', ...(brief ? [] : [item.date, item.comment, item.url])]));
     }
     return `${rows.join('\n')}\n`;
   }
-  const lines = [`# 豆瓣${NOUNS[kind].list}`, '', `用户 ${userId}，导出于 ${new Date().toISOString().slice(0, 10)}`];
+  const lines = [`# 豆瓣${NOUNS[kind].list}`];
+  if (!brief) lines.push('', `用户 ${userId}，导出于 ${new Date().toISOString().slice(0, 10)}`);
   for (const section of sections) {
     lines.push('', `## ${STATUS_LABELS[kind][section.status]}（${section.items.length}）`, '');
     section.items.forEach((item, index) => {
-      lines.push(`${index + 1}. **${escapeMarkdown(item.title) || '未命名'}** · ${formatStars(item.rating)} · ${item.date || '-'}`);
-      if (item.comment) lines.push(`   > ${escapeMarkdown(item.comment)}`);
+      lines.push(`${index + 1}. **${escapeMarkdown(item.title) || '未命名'}** · ${formatStars(item.rating)}${brief ? '' : ` · ${item.date || '-'}`}`);
+      if (!brief && item.comment) lines.push(`   > ${escapeMarkdown(item.comment)}`);
     });
   }
   return `${lines.join('\n')}\n`;
@@ -140,7 +146,7 @@ function serializeCollection(
 async function runExport(
   kind: SubjectKind,
   userIdArg: string | undefined,
-  opts: { output?: string; format?: string; limit?: string; delay?: string; wish?: boolean; doing?: boolean; reading?: boolean }
+  opts: StatusOptions & { output?: string; format?: string; limit?: string; delay?: string; brief?: boolean; anonymous?: boolean; json?: boolean }
 ): Promise<void> {
   const statuses = pickStatuses(kind, opts);
   const limit = parsePositiveIntAtMost(opts.limit, '--limit', DEFAULT_LIMIT, MAX_LIMIT);
@@ -149,22 +155,31 @@ async function runExport(
   if (!rawOutput) throw new CliArgumentError('输出文件路径不能为空');
   const outputPath = path.resolve(rawOutput);
   const format = resolveFormat(opts.format, outputPath);
-  const { userId, cookies } = await resolveCollectionTarget(userIdArg, true);
-  const sections = await readCollection({ kind, userId, cookies, statuses, limit, delayMs, spinner: true });
+  const anonymousUser = userIdArg?.trim();
+  if (opts.anonymous && !anonymousUser) throw new CliArgumentError('--anonymous 需要指定用户 ID（豆瓣主页网址 /people/ 后的部分）');
+  const { userId, cookies } = opts.anonymous && anonymousUser
+    ? { userId: anonymousUser, cookies: undefined }
+    : await resolveCollectionTarget(userIdArg, !opts.json);
+  const sections = await readCollection({ kind, userId, cookies, statuses, limit, delayMs, spinner: !opts.json });
   for (const section of sections) {
     if (section.more) {
       section.partial = true;
       section.warnings.push(`${STATUS_LABELS[kind][section.status]}：只导出了前 ${limit} 条，可调大 --limit`);
     }
   }
-  printWarnings(sections.flatMap((section) => section.warnings));
+  const warnings = sections.flatMap(section => section.warnings);
+  printWarnings(warnings);
   const partial = sections.some((section) => section.partial);
   const { dir, name, ext } = path.parse(outputPath);
   const destination = partial ? path.join(dir, `${name}.partial${ext}`) : outputPath;
-  secureAtomicWriteFile(destination, serializeCollection(format, kind, userId, sections));
+  secureAtomicWriteFile(destination, serializeCollection(format, kind, userId, sections, Boolean(opts.brief)));
   if (partial) process.exitCode = 2;
 
   const count = sections.reduce((sum, section) => sum + section.items.length, 0);
+  if (opts.json) {
+    console.log(JSON.stringify({ kind, path: destination, format, count, partial, warnings }));
+    return;
+  }
   const breakdown = sections.map((section) => `${STATUS_LABELS[kind][section.status]} ${section.items.length}`).join(' · ');
   console.log(partial
     ? `⚠️ 结果不完整，已另存 ${count} 条（${breakdown}）到 ${destination}；未覆盖 ${outputPath}`
@@ -242,10 +257,15 @@ function registerKind(parent: Command, kind: SubjectKind): void {
     .description(`导出${list}（默认导出自己的${labels.collect}/${labels.wish}/${labels.do}）`)
     .requiredOption('-o, --output <path>', '输出文件路径（.json、.csv 或 .md）；不完整时另存为 *.partial.*，退出码 2')
     .option('-f, --format <format>', '格式：json、csv、markdown（默认按扩展名推断）')
+    .option(kind === 'movie' ? '--watched' : '--read', `只导出“${labels.collect}”`)
     .option('--wish', `只导出“${labels.wish}”`)
-    .option(`${inProgressFlag}`, `只导出“${labels.do}”`)
+    .option(inProgressFlag, `只导出“${labels.do}”`)
+    .option('--brief', '文件省略用户 ID、短评和标记日期；仍可能含私密条目')
+    .option('--anonymous', '指定用户 ID 后，只读匿名可见的记录，不使用登录态')
+    .option('--json', '输出实际文件路径、条数和完整性，不改变文件格式')
     .option('-n, --limit <n>', `每种状态最多导出数量（上限 ${MAX_LIMIT}）`, String(DEFAULT_LIMIT))
     .option('--delay <seconds>', '分页请求间隔（秒）', '1')
+    .addHelpText('after', `\n备份：douban ${prefix}export -o ${kind === 'movie' ? 'movies' : 'books'}.json\n精简版：douban ${prefix}export USER_ID --anonymous --brief -o list.csv`)
     .action(withErrorHandler((args) => ({
       command: `${prefix}export`,
       ...(args[0] ? { target: `用户ID: ${String(args[0])}` } : {}),

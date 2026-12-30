@@ -10,12 +10,17 @@ import { CliArgumentError, printWarnings, withErrorHandler } from '../utils/erro
 import { pageToOffset, parsePositiveInt } from '../utils/parsing.js';
 
 const PAGE_SIZE = 15;
-interface Options {
-  page?: string;
-  limit?: string;
+export interface StatusOptions {
   wish?: boolean;
   doing?: boolean;
   reading?: boolean;
+  watched?: boolean;
+  read?: boolean;
+}
+
+interface Options extends StatusOptions {
+  page?: string;
+  limit?: string;
   json?: boolean;
   meta?: boolean;
 }
@@ -35,11 +40,13 @@ export async function resolveCollectionTarget(explicitUser: string | undefined, 
 }
 
 /** Exports request all statuses by default; lists show the first one. */
-export function pickStatuses(kind: SubjectKind, opts: Options): CollectionStatus[] {
+export function pickStatuses(kind: SubjectKind, opts: StatusOptions): CollectionStatus[] {
   const inProgress = kind === 'movie' ? opts.doing : opts.reading;
-  if (opts.wish && inProgress) {
-    throw new CliArgumentError(`--wish 和 ${kind === 'movie' ? '--doing' : '--reading'} 不能同时使用`);
+  const finished = kind === 'movie' ? opts.watched : opts.read;
+  if ([finished, opts.wish, inProgress].filter(Boolean).length > 1) {
+    throw new CliArgumentError('不能同时使用多个收藏状态');
   }
+  if (finished) return ['collect'];
   if (opts.wish) return ['wish'];
   if (inProgress) return ['do'];
   return ['collect', 'wish', 'do'];
