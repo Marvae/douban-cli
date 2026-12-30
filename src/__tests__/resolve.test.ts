@@ -201,7 +201,7 @@ describe('resolveSubject', () => {
       title: '沙丘',
       searched: true
     });
-    expect(mocks.searchMovies).toHaveBeenCalledWith('沙丘', 0, 10, expect.anything());
+    expect(mocks.searchMovies).toHaveBeenCalledWith('沙丘', 0, 20, expect.objectContaining({ firstPageOnly: true }));
     expect(mocks.ask).not.toHaveBeenCalled();
     expect(String(log.mock.calls[0]?.[0])).toContain('《沙丘》(3001114)');
   });

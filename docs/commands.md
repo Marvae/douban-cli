@@ -38,7 +38,7 @@ douban book notes 2567698          # 读书笔记
 - **查单集**：`douban movie 26302614 --episode 20` 查《请回答1988》第 20 集。单集原名需要登录，缺失的资料在 JSON 里是 `null`。
 - **做海报墙**：`douban movie 1889243 --json` 含海报 `cover`、演员 `actors`、预告页 `trailers`。用 `--media` 替代 `--json`，相似推荐也会附上可用的海报和主创摘要。图片可能无法外链，记得保留片名和详情链接。
 
-一次查多部作品，用 [resolve](scripting.md#批量核对片名和书名)。
+找译本先用 `douban book search 罪与罚`，再用 `book info` 加对应 ID，对比译者、出版社和 ISBN。一次查多部作品，用 [resolve](scripting.md#批量核对片名和书名)，图书还可指定作者和出版社。
 
 ## 追剧日历
 

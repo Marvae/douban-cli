@@ -183,7 +183,7 @@ async function pickResolved(
       : `🔎 未找到与“${query}”完全同名的${NOUN[kind]}，搜索结果：`;
     console.error(`\n${header}`);
     choices.forEach((item, choiceIndex) => {
-      console.error(`  ${choiceIndex + 1}  ${formatChoice(item, !sameTitle)}`);
+      console.error(`  ${choiceIndex + 1}  ${formatChoice(item, item.title !== query)}`);
     });
     const selected = await askChoiceIndex(choices.length, options.requireChoice);
     if (selected === null) throw new CliArgumentError('已取消');
@@ -238,9 +238,10 @@ export async function resolveSubject(
 
   const warnings: string[] = [];
   const cookies = await getOptionalSessionCookies();
+  const search = { cookies, warnings, firstPageOnly: true };
   const candidates = kind === 'movie'
-    ? (await searchMovies(query, 0, 10, { cookies, warnings })).map(movieCandidate)
-    : await searchBooks(query, 0, 10, { cookies, warnings });
+    ? (await searchMovies(query, 0, 20, search)).map(movieCandidate)
+    : await searchBooks(query, 0, 20, search);
   printWarnings(warnings);
   return pickResolved(kind, query, candidates, quiet, options);
 }

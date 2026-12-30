@@ -90,9 +90,9 @@ function subjectUrl(type: string, id: string, fallback: unknown): string {
 function parseChartItem(item: unknown, index: number): ChartItem | null {
   if (!isRecord(item)) return null;
   const id = String(item.id ?? '');
-  const title = typeof item.title === 'string' ? normalizeTitle(item.title) : '';
-  if (!/^\d+$/.test(id) || !title) return null;
   const type = typeof item.type === 'string' ? item.type : '';
+  const title = normalizeTitle(item.title, type);
+  if (!/^\d+$/.test(id) || !title) return null;
   const rating = isRecord(item.rating) ? item.rating : {};
   const rated = typeof rating.value === 'number' && Number.isFinite(rating.value) && rating.value > 0;
   const rank = typeof item.rank_value === 'number' && item.rank_value > 0

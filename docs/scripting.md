@@ -23,9 +23,9 @@ douban book resolve 三体 9787536692930 --json
 printf '%s\n' '[{"title":"沙丘","year":2021,"type":"movie"}]' | douban resolve --file - --json
 ```
 
-一次 1–20 条，`--file` 接受字符串或 `{title, year?, type?}` 组成的 JSON 数组，`-` 表示标准输入。`type` 可用 `movie`、`tv`、`book`。同批重复标题复用搜索，默认间隔 3 秒，ISBN 直接查版本。
+一次 1–20 条，`--file` 接受字符串或 `{title, year?, type?}` 组成的 JSON 数组，`-` 表示标准输入。`type` 可用 `movie`、`tv`、`book`。`book resolve` 还可加 `author` 和 `publisher`，与搜索卡片上的作者、出版社完整比对，缺失时不算精确匹配。同批重复标题复用搜索，默认间隔 3 秒。ISBN 和条目链接不接受额外筛选条件。
 
-`items` 按输入顺序返回。每个名称最多检查 10 个候选，`matches` 保留前三项和所有精确匹配。
+`items` 按输入顺序返回。每个名称只检查搜索首页（最多 20 个），`checked` 是已检查的候选数，`hasMore` 表示还有后续结果。`matched` 只表示这页中有一个精确匹配。`matches` 保留前三项和所有精确匹配。
 
 | `status` | 如何处理 |
 |---|---|

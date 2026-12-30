@@ -86,7 +86,7 @@ export async function getSubjectTitle(kind: SubjectKind, subjectId: string): Pro
   const id = normalizeSubjectId(subjectId, kind);
   const url = `https://m.douban.com/rexxar/api/v2/${kind}/${id}`;
   const data = await fetchJson<unknown>(url, { Referer: mobileReferer(kind, id) });
-  const title = isRecord(data) && typeof data.title === 'string' ? normalizeTitle(data.title) : '';
+  const title = isRecord(data) && typeof data.title === 'string' ? normalizeTitle(data.title, kind) : '';
   if (!title) throw new ResponseSchemaError('条目接口未返回标题', url);
   return title;
 }
@@ -124,7 +124,7 @@ export async function resolveRecommendations(
     if (!Array.isArray(data)) throw new ResponseSchemaError('推荐接口返回格式异常', url);
     const cards = data.filter(isRecord).flatMap((item): SubjectRecommendation[] => {
       const id = String(item.id ?? '');
-      const title = typeof item.title === 'string' ? normalizeTitle(item.title) : '';
+      const title = typeof item.title === 'string' ? normalizeTitle(item.title, kind) : '';
       if (!/^\d+$/.test(id) || !title) return [];
       const value = isRecord(item.rating) ? item.rating.value : undefined;
       const rating = typeof value === 'number' && value > 0 ? value.toFixed(1) : '-';

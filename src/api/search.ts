@@ -38,6 +38,8 @@ export interface SubjectSearchResult {
 }
 
 export interface SearchReadOptions extends SessionReadOptions {
+  /** Title resolution inspects one complete page, even if some hits are duplicates. */
+  firstPageOnly?: boolean;
   page?: { total?: number; nextStart?: number | null };
 }
 
@@ -49,7 +51,7 @@ function parseSearchItem(kind: SubjectKind, item: unknown): SubjectSearchResult 
   const accepted = kind === 'movie' ? type === 'movie' || type === 'tv' : type === 'book';
   const { target } = item;
   const id = String(target.id ?? '');
-  const title = typeof target.title === 'string' ? normalizeTitle(target.title) : '';
+  const title = typeof target.title === 'string' ? normalizeTitle(target.title, kind) : '';
   if (!accepted || !/^\d+$/.test(id) || !title) return null;
   const rating = isRecord(target.rating) ? target.rating : {};
   return {
@@ -121,7 +123,7 @@ export async function searchSubjects(
       if (!parsed) throw new ResponseSchemaError('搜索结果页未解析出预期条目', url);
       cursor += consumed;
       if (options.page) options.page.total = data.total;
-      if (cursor >= data.total) break;
+      if (options.firstPageOnly || cursor >= data.total) break;
     } catch (error) {
       if (results.length === 0) throw error;
       options.warnings?.push(`后续搜索结果读取失败，结果可能不完整：${error instanceof Error ? error.message : String(error)}`);

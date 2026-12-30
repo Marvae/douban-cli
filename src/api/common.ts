@@ -107,8 +107,10 @@ export function cleanText(text: unknown): string {
   return decodeHtml(stripTags(text)).replace(/[\u200b-\u200f\u202a-\u202e\u2060\ufeff]/g, '').replace(/\s+/g, ' ').trim();
 }
 
-export function normalizeTitle(title: unknown): string {
-  return cleanText(title).replace(/\s*\([^)]*\)\s*$/, '').trim();
+export function normalizeTitle(title: unknown, kind?: string): string {
+  // Parentheses on book titles often identify an edition or volume.
+  const text = cleanText(title);
+  return kind === 'book' ? text : text.replace(/\s*\([^)]*\)\s*$/, '').trim();
 }
 
 function escapeRegExp(text: string): string {

@@ -6,7 +6,6 @@ import {
   fetchJson,
   HttpRequestError,
   isRecord,
-  normalizeTitle,
   partialRead,
   readWarning,
   ResponseSchemaError,
@@ -304,7 +303,7 @@ export async function getBookInfo(id: string): Promise<BookDetail> {
   const blocked = [mobileResult, htmlResult, tagsResult].find(result => result.status === 'rejected'
     && result.reason instanceof HttpRequestError && (result.reason.status === 429 || result.reason.code === 'CHALLENGE'));
   const warnings: string[] = [];
-  const mobileTitle = normalizeTitle(mobile?.title);
+  const mobileTitle = cleanText(mobile?.title);
   const title = mobileTitle || html?.title;
   if (!title) {
     if (blocked?.status === 'rejected') throw blocked.reason;

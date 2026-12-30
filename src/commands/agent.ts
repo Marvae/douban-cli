@@ -1,7 +1,7 @@
 import { Command, Help } from 'commander';
 import { resolveBookIdByIsbn } from '../api/book.js';
-import { isRecord, STALE_SESSION_WARNING, type SessionReadOptions } from '../api/common.js';
-import { searchSubjects, type SubjectSearchResult } from '../api/search.js';
+import { isRecord, STALE_SESSION_WARNING } from '../api/common.js';
+import { searchSubjects, type SearchReadOptions, type SubjectSearchResult } from '../api/search.js';
 import type { SubjectKind } from '../api/subject.js';
 import { getOptionalSessionCookies } from '../auth/index.js';
 import { CliArgumentError, createErrorPayload, withErrorHandler } from '../utils/error.js';
@@ -17,53 +17,71 @@ interface Query {
   isbn?: string;
   year?: string;
   type?: string;
+  author?: string;
+  publisher?: string;
 }
 
 function parseQuery(value: unknown, kind: SubjectKind): Query {
   const row = typeof value === 'string' ? { title: value } : value;
+  const fields = kind === 'book' ? ['title', 'year', 'type', 'author', 'publisher'] : ['title', 'year', 'type'];
   if (!isRecord(row) || typeof row.title !== 'string' || !row.title.trim()
-    || Object.keys(row).some(key => !['title', 'year', 'type'].includes(key))) {
-    throw new CliArgumentError('输入须为名称字符串或 {title, year?, type?} 对象');
+    || Object.keys(row).some(key => !fields.includes(key))) {
+    throw new CliArgumentError(`输入须为名称字符串或包含 title 的对象，可用字段：${fields.join('、')}`);
   }
-  const { year, type } = row;
+  const { year, type, author, publisher } = row;
+  const filtered = Object.keys(row).length > 1;
   const linkedId = subjectLinkId(kind, row.title.trim());
   if (linkedId) {
-    if (year !== undefined || type !== undefined) throw new CliArgumentError('条目链接只解析 ID，不能指定 year 或 type');
+    if (filtered) throw new CliArgumentError('条目链接只解析 ID，不能附加筛选条件');
     return { title: row.title.trim().split(/[?#]/)[0], linkedId };
   }
   const isbn = kind === 'book' ? bookIsbn(row.title.trim()) : null;
   if (isbn) {
-    if (year !== undefined || type !== undefined) throw new CliArgumentError('ISBN 直接查条目，不能指定 year 或 type');
+    if (filtered) throw new CliArgumentError('ISBN 直接查条目，不能附加筛选条件');
     return { title: row.title.trim(), isbn };
   }
   if (year !== undefined && ((typeof year !== 'string' && typeof year !== 'number') || !/^\d{4}$/.test(String(year)))) throw new CliArgumentError('year 必须是四位年份');
   if (type !== undefined && type !== kind && !(kind === 'movie' && type === 'tv')) throw new CliArgumentError('type 与条目类型不符');
-  return { title: row.title.trim(), ...(year !== undefined && { year: String(year) }), ...(typeof type === 'string' && { type }) };
+  const query: Query = { title: row.title.trim() };
+  if (year !== undefined) query.year = String(year);
+  if (typeof type === 'string') query.type = type;
+  for (const [key, text] of [['author', author], ['publisher', publisher]] as const) {
+    if (text === undefined) continue;
+    if (typeof text !== 'string' || !text.trim()) throw new CliArgumentError(`${key} 需要非空字符串`);
+    query[key] = text.trim();
+  }
+  return query;
 }
 
 function rank(query: Query, hits: SubjectSearchResult[]) {
   // Always keep the first suggestions: a near match may be the intended title,
   // even when other works have exactly the spelling the user supplied.
   const wanted = query.title.toLowerCase();
-  const matches = hits.map(({ id, title, type, year, subtitle, rating }) => ({
-    id, title, type, year, subtitle, rating,
-    exact: title.toLowerCase() === wanted
-      && (!query.year || (year ?? (type === 'book' ? subtitle.match(/\b\d{4}\b/)?.[0] : undefined)) === query.year)
+  const matches = hits.map(({ id, title, type, year, subtitle, rating }) => {
+    // Only compare identified fields, never a substring anywhere in the card.
+    const parts = type === 'book' ? subtitle.split(/\s+\/\s+/) : [];
+    const date = parts.findIndex((part, i) => i > 0 && /^\d{4}(?:[-.]\d{1,2}){0,2}$/.test(part));
+    const published = year || parts[date]?.slice(0, 4);
+    const exact = title.toLowerCase() === wanted
+      && (!query.year || published === query.year)
       && (!query.type || type === query.type)
-  }));
+      && (!query.author || (date > 0 && parts[0] === query.author))
+      && (!query.publisher || (date > 0 && parts[date + 1] === query.publisher));
+    return { id, title, type, year: published, subtitle, rating, exact };
+  });
   const exact = matches.filter(hit => hit.exact);
   const status = !matches.length ? 'not_found' : exact.length > 1 ? 'ambiguous' : exact.length === 1 ? 'matched' : 'near';
   return { status, ...(status === 'matched' && { id: exact[0].id }), matches: matches.filter((hit, i) => hit.exact || i < 3) };
 }
 
 async function resolveBatch(kind: SubjectKind, queries: Query[], delay: number) {
-  const cache = new Map<string, { hits: SubjectSearchResult[]; warnings: string[]; isbnId?: string }>();
+  const cache = new Map<string, { hits: SubjectSearchResult[]; warnings: string[]; isbnId?: string; hasMore?: boolean }>();
   const items = [];
   let stopped = false;
   let partial = false;
   // ISBN-only batches never need a login. Reuse the same search context so
   // an expired session falls back to anonymous access just once per batch.
-  let session: SessionReadOptions | undefined;
+  let session: SearchReadOptions | undefined;
   for (const { linkedId, isbn, ...query } of queries) {
     if (linkedId) {
       items.push({ query, status: 'url', id: linkedId, matches: [], warnings: [] });
@@ -81,10 +99,11 @@ async function resolveBatch(kind: SubjectKind, queries: Query[], delay: number) 
       try {
         if (isbn) result = { isbnId: await resolveBookIdByIsbn(isbn), hits: [], warnings };
         else {
-          session ??= { cookies: await getOptionalSessionCookies() };
+          session ??= { cookies: await getOptionalSessionCookies(), firstPageOnly: true };
           session.warnings = warnings;
-          const hits = await searchSubjects(kind, query.title, 0, 10, session);
-          result = { hits, warnings };
+          session.page = {};
+          const hits = await searchSubjects(kind, query.title, 0, 20, session);
+          result = { hits, warnings, hasMore: session.page.nextStart != null };
         }
       } catch (error) {
         const detail = createErrorPayload(error, { command: kind === 'book' ? 'book resolve' : 'resolve' }).error;
@@ -105,7 +124,8 @@ async function resolveBatch(kind: SubjectKind, queries: Query[], delay: number) 
       if (result.warnings.some(warning => warning !== STALE_SESSION_WARNING)) stopped = true;
       if (match.status === 'matched') { match.status = 'incomplete'; delete match.id; }
     }
-    items.push({ query, ...match, warnings: result.warnings });
+    const scope = isbn ? {} : { checked: result.hits.length, hasMore: result.hasMore };
+    items.push({ query, ...match, ...scope, warnings: result.warnings });
   }
   return { kind, partial, items };
 }
@@ -115,7 +135,8 @@ function addResolve(parent: Command, kind: SubjectKind) {
   parent.command('resolve [titles...]')
     .helpGroup(kind === 'book' ? '图书:' : '电影:')
     .description('批量核对名称和候选 ID；豆瓣条目链接只在本地提取 ID')
-    .option('--file <path>', 'JSON 数组，元素为名称或 {title, year?, type?}；- 从标准输入读取')
+    .option('--file <path>', `JSON 数组，元素为名称或 {title, year?, type?${kind === 'book' ? ', author?, publisher?' : ''}}；- 从标准输入读取`)
+    .addHelpText('after', '\n仅检查搜索首页，matched 表示这页中只有一个精确匹配。')
     .option('--delay <seconds>', '不同查询的间隔（秒）', '3')
     .option('--json', '按输入顺序输出匹配状态和候选项')
     .action(withErrorHandler({ command }, async (titles: string[], opts) => {
@@ -126,7 +147,8 @@ function addResolve(parent: Command, kind: SubjectKind) {
       if (opts.json) console.log(JSON.stringify(result));
       else for (const item of result.items) {
         console.log(`${item.query.title} · ${item.status}${'id' in item && item.id ? ` · ${item.id}` : ''}`);
-        if ('matches' in item) for (const hit of item.matches) console.log(`  ${hit.id}  ${hit.title}  ${hit.year ?? ''} ${hit.subtitle}`);
+        if ('matches' in item) for (const hit of item.matches) console.log(`  ${hit.id}  ${hit.title}  ${hit.type === 'book' ? '' : hit.year ?? ''} ${hit.subtitle}`);
+        if ('hasMore' in item && item.hasMore) console.log(`  仅核对首页 ${item.checked} 个候选，还有更多搜索结果`);
         if ('error' in item && item.error) console.error(item.error.message);
         if ('warnings' in item) for (const warning of item.warnings) console.error(`⚠️ ${warning}`);
       }

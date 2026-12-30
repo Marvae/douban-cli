@@ -1,4 +1,4 @@
-import { cleanText, extractField, normalizeTitle } from './common.js';
+import { cleanText, extractField } from './common.js';
 import { parseSubjectRecommendations, type SubjectRecommendation } from './subject.js';
 
 export interface ParsedBookListItem {
@@ -69,7 +69,7 @@ export function parseBookMediaList(html: string): ParsedBookListItem[] {
     const linkMatch = block.match(/<h2[^>]*>[\s\S]*?<a[^>]*href=["'](https:\/\/book\.douban\.com\/subject\/(\d+)\/)["'][^>]*>([\s\S]*?)<\/a>/i);
     if (!linkMatch) continue;
 
-    const title = normalizeTitle(linkMatch[3]);
+    const title = cleanText(linkMatch[3]);
     if (!title) continue;
 
     const ratingMatch = block.match(/<span[^>]*class=["'][^"']*font-small[^"']*["'][^>]*>([\s\S]*?)<\/span>/i);
@@ -144,7 +144,7 @@ export function parseBookDetailHtml(html: string): ParsedBookDetail {
     : [];
 
   return {
-    title: titleMatch ? normalizeTitle(titleMatch[1]) : undefined,
+    title: titleMatch ? cleanText(titleMatch[1]) : undefined,
     original_title: extractField(infoHtml, '原作名') || undefined,
     rating: ratingMatch ? cleanText(ratingMatch[1]) : undefined,
     rating_count: ratingCountMatch ? parseCount(ratingCountMatch[1]) : undefined,

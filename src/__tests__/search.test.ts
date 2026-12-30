@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { Command } from 'commander';
 import { registerAgentCommands } from '../commands/agent.ts';
+import * as jsonInput from '../commands/json-input.ts';
 import { parseIsbn, resolveBookIdByIsbn, searchBooks } from '../api/book.ts';
 import { HttpRequestError } from '../api/http/errors.ts';
 import { searchMovies } from '../api/search.ts';
@@ -114,6 +115,29 @@ describe('search', () => {
     expect(items[2].error.code).toBe('RATE_LIMITED');
     expect(partial).toBe(true);
     expect(process.exitCode).toBe(2);
+  });
+
+  it('checks later editions in the same page and applies edition filters without another request', async () => {
+    const rows = Array.from({ length: 20 }, (_, i) => ({ target_type: 'book', target: {
+      id: String(i + 1), title: i === 0 || i === 10 ? '示例' : '示例 (修订版)',
+      card_subtitle: `作者甲 / 2020 / ${i === 10 ? '乙出版社' : '甲出版社'}`
+    } }));
+    const fetchMock = vi.fn(async () => Response.json({ items: rows, total: 40 }));
+    vi.stubGlobal('fetch', fetchMock);
+    const stdout = vi.spyOn(console, 'log').mockImplementation(() => undefined);
+    const program = new Command();
+    registerAgentCommands(program, program.command('book'));
+    vi.spyOn(jsonInput, 'readJsonArray').mockReturnValue([
+      { title: '示例', year: 2020 }, { title: '示例', publisher: '乙出版社' }, { title: '示例', author: '甲出版社' }
+    ]);
+    await program.parseAsync(['book', 'resolve', '--file', '-', '--json'], { from: 'user' });
+    const [result, edition, wrongAuthor] = JSON.parse(stdout.mock.calls[0][0]).items;
+    expect(edition).toMatchObject({ status: 'matched', id: '11' });
+    expect(wrongAuthor.status).toBe('near');
+    expect(result).toMatchObject({ status: 'ambiguous', checked: 20, hasMore: true });
+    expect(result.matches.filter((hit: { exact: boolean }) => hit.exact).map((hit: { id: string }) => hit.id)).toEqual(['1', '11']);
+    expect(result.matches[1].title).toBe('示例 (修订版)');
+    expect(fetchMock).toHaveBeenCalledOnce();
   });
 
   it('maps book results to book list items', async () => {

@@ -18,7 +18,8 @@ description: >-
 
 ### 选片和找书
 
-- 查一部用 `search` → `movie <ID>`，图书用 `book search` → `book info <ISBN 或 ID>`。豆瓣条目链接可以直接代替 ID 查询。批量用 `resolve` 或 `book resolve`，`url` 表示只提取了 ID。同名、近似或结果不全时列出年份、类型或出版社供选择。已有 ISBN 就直接核对版本。
+- 查一部用 `search` → `movie <ID>`，图书用 `book search` → `book info <ISBN 或 ID>`。豆瓣条目链接可以直接代替 ID 查询。批量用 `resolve` 或 `book resolve`，`url` 表示只提取了 ID。`matched` 只针对搜索首页，注意 `hasMore`。同名、近似或结果不全时列出年份、类型或出版社供选择。
+- 找译本时，优先用 ISBN 或条目链接。只有书名时用 `book search`，已知作者、出版社可在 `book resolve --file` 里给 `author`、`publisher`。用 `book info` 核对入围版本的译者、出版社、出版时间和 ISBN。比较译本时可查各版本书评，区分对原著和对翻译的评价，不凭总分认定译本。
 - 「今晚从想看里挑一部」：用 `me --wish --meta` 取候选，结合 `me --meta` 里看过的作品和评分。只查入围作品的 `durations` 和 `vendors`，按用户的时长、口味和平台要求给出首选和理由。缺少平台信息只代表豆瓣未列出。
 - 找相似作品先看 `recommendations`；做海报墙可用 `movie <ID> --media`。找新剧可比较 `weekly --tv` 的口碑和 `trending --tv` 的热度。
 
