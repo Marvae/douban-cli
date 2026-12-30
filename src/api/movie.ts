@@ -27,17 +27,12 @@ interface Subject {
   cover: string;
 }
 
-interface RankItem {
-  id: string;
-  title: string;
-  rating: string;
+interface RankItem extends Subject {
   rating_count: number;
   types: string[];
   regions: string[];
   release_date: string;
   actors: string[];
-  url: string;
-  cover: string;
 }
 
 /** A platform that streams the title, as Douban lists it. */
@@ -80,14 +75,9 @@ export interface MovieDetail extends PartialRead {
   episodes_info?: string;
 }
 
-export interface NowShowingItem {
-  id: string;
-  title: string;
-  rating: string;
+export interface NowShowingItem extends Subject {
   release_date: string;
   meta: string;
-  url: string;
-  cover: string;
 }
 
 interface MobileMovieResponse {
@@ -129,22 +119,15 @@ export interface ComingItem {
   url: string;
 }
 
-function sanitizeList(values: unknown[]): string[] {
-  const seen = new Set<string>();
-  const result: string[] = [];
-
-  values.forEach((value) => {
-    const text = cleanText(String(value || ''));
-    if (!text || seen.has(text)) return;
-    seen.add(text);
-    result.push(text);
-  });
-
-  return result;
-}
-
-function splitSlashList(raw: string): string[] {
-  return sanitizeList(raw.split('/').map((item) => item.trim()).filter(Boolean));
+function normalizeArrayField(value: unknown): string[] {
+  const values = typeof value === 'string' ? value.split('/') : value;
+  if (!Array.isArray(values)) return [];
+  const result = new Set<string>();
+  for (const item of values) {
+    const text = cleanText(String(item || ''));
+    if (text) result.add(text);
+  }
+  return [...result];
 }
 
 /** A Douban score as shown, or '-' for unrated titles (reported as 0 or empty). */
@@ -153,20 +136,10 @@ function doubanScore(value: unknown): string {
   return text && Number(text) > 0 ? text : '-';
 }
 
-function normalizeArrayField(value: unknown): string[] {
-  if (Array.isArray(value)) {
-    return sanitizeList(value);
-  }
-  if (typeof value === 'string') {
-    return splitSlashList(value);
-  }
-  return [];
-}
-
 const MOBILE_API = 'https://m.douban.com/rexxar/api/v2';
 
 function personNames(people: MobileMovieResponse['directors']): string[] {
-  return Array.isArray(people) ? sanitizeList(people.map((person) => person?.name)) : [];
+  return Array.isArray(people) ? normalizeArrayField(people.map(person => person?.name)) : [];
 }
 
 function positiveInt(value: unknown): number | undefined {
@@ -359,12 +332,12 @@ export async function getEpisode(id: string, number: number, options: SessionRea
   };
 }
 
-/**
- * Get hot/trending by tag
- * @param type - 'movie' or 'tv'
- * @param tag - A Douban category such as trending, US TV, Japanese TV, or latest.
- * @param limit - number of results
- */
+function movieIdentity(item: Record<string, unknown>) {
+  const id = typeof item.id === 'string' || typeof item.id === 'number' ? String(item.id).trim() : '';
+  const title = normalizeTitle(item.title);
+  return id && title ? { id, title } : undefined;
+}
+
 export async function getHot(type: 'movie' | 'tv', tag: string, limit = 20): Promise<Subject[]> {
   if (!Number.isInteger(limit) || limit <= 0) return [];
   const url = `${BASE}/j/search_subjects?type=${type}&tag=${encodeURIComponent(tag)}&page_limit=${limit}&page_start=0`;
@@ -372,65 +345,48 @@ export async function getHot(type: 'movie' | 'tv', tag: string, limit = 20): Pro
   if (!isRecord(data) || !Array.isArray(data.subjects)) {
     throw new ResponseSchemaError('热门影视接口返回格式异常', url);
   }
-  const subjects = data.subjects
-    .filter(isRecord)
-    .map((item): Subject | null => {
-      const id = typeof item.id === 'string' || typeof item.id === 'number' ? String(item.id).trim() : '';
-      const title = typeof item.title === 'string' ? normalizeTitle(item.title) : '';
-      if (!id || !title) return null;
-      return {
-        id,
-        title,
-        rating: doubanScore(item.rate),
-        url: typeof item.url === 'string' ? item.url : `${BASE}/subject/${id}/`,
-        cover: typeof item.cover === 'string' ? item.cover : ''
-      };
-    })
-    .filter((item): item is Subject => item !== null);
+  const subjects: Subject[] = [];
+  for (const item of data.subjects) {
+    if (!isRecord(item)) continue;
+    const subject = movieIdentity(item);
+    if (!subject) continue;
+    subjects.push({
+      ...subject,
+      rating: doubanScore(item.rate),
+      url: typeof item.url === 'string' ? item.url : `${BASE}/subject/${subject.id}/`,
+      cover: typeof item.cover === 'string' ? item.cover : ''
+    });
+  }
   if (data.subjects.length > 0 && subjects.length === 0) {
     throw new ResponseSchemaError('热门影视接口未解析出有效条目', url);
   }
   return subjects;
 }
 
-/**
- * Get ranked list by genre type
- * @param typeId - Douban genre ID (for example: 17=science fiction, 5=action, 13=romance).
- * @param limit - number of results
- */
 export async function getRank(typeId: number, limit = 20): Promise<RankItem[]> {
   if (!Number.isInteger(limit) || limit <= 0) return [];
   const url = `${BASE}/j/chart/top_list?type=${typeId}&interval_id=100:90&start=0&limit=${limit}`;
   const data = await fetchJson<unknown>(url);
-  const rawItems = Array.isArray(data)
-    ? data
-    : isRecord(data) && Array.isArray(data.data)
-      ? data.data
-      : null;
-  if (!rawItems) throw new ResponseSchemaError('分类榜单接口返回格式异常', url);
+  const rawItems = isRecord(data) ? data.data : data;
+  if (!Array.isArray(rawItems)) throw new ResponseSchemaError('分类榜单接口返回格式异常', url);
 
-  const items = rawItems
-    .filter(isRecord)
-    .map((item): RankItem | null => {
-      const id = typeof item.id === 'string' || typeof item.id === 'number' ? String(item.id).trim() : '';
-      const title = typeof item.title === 'string' ? normalizeTitle(item.title) : '';
-      if (!id || !title) return null;
-      return {
-        id,
-        title,
-        rating: doubanScore(item.score),
-        rating_count: typeof item.vote_count === 'number' && Number.isFinite(item.vote_count)
-          ? Math.max(0, Math.trunc(item.vote_count))
-          : 0,
-        types: normalizeArrayField(item.types),
-        regions: normalizeArrayField(item.regions),
-        release_date: typeof item.release_date === 'string' ? cleanText(item.release_date) : '',
-        actors: normalizeArrayField(item.actors),
-        url: typeof item.url === 'string' ? item.url : `${BASE}/subject/${id}/`,
-        cover: typeof item.cover_url === 'string' ? item.cover_url : ''
-      };
-    })
-    .filter((item): item is RankItem => item !== null);
+  const items: RankItem[] = [];
+  for (const item of rawItems) {
+    if (!isRecord(item)) continue;
+    const subject = movieIdentity(item);
+    if (!subject) continue;
+    items.push({
+      ...subject,
+      rating: doubanScore(item.score),
+      rating_count: positiveInt(item.vote_count) ?? 0,
+      types: normalizeArrayField(item.types),
+      regions: normalizeArrayField(item.regions),
+      release_date: cleanText(item.release_date),
+      actors: normalizeArrayField(item.actors),
+      url: typeof item.url === 'string' ? item.url : `${BASE}/subject/${subject.id}/`,
+      cover: typeof item.cover_url === 'string' ? item.cover_url : ''
+    });
+  }
   if (rawItems.length > 0 && items.length === 0) {
     throw new ResponseSchemaError('分类榜单接口未解析出有效条目', url);
   }
