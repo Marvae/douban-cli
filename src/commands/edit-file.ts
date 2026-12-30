@@ -24,8 +24,8 @@ export function readEditFile(file: string, kind: SubjectKind, visibility?: boole
     const input = 'id' in row ? row.id : row.isbn;
     if (typeof input !== 'string' && !Number.isSafeInteger(input)) throw invalid('无效 ID 或 ISBN');
     const ref = parseSubjectRef(kind, String(input));
-    if (('isbn' in row) !== Boolean(ref.isbn)) throw invalid('请检查 id 和 isbn 字段');
-    const key = ref.id ?? ref.isbn!;
+    if (('isbn' in row) !== ('isbn' in ref)) throw invalid('请检查 id 和 isbn 字段');
+    const key = 'id' in ref ? ref.id : ref.isbn;
     if (seen.has(key)) throw invalid(`重复条目 ${key}`);
     seen.add(key);
     const status = row.status === statuses.collect ? 'collect' : row.status === statuses.do ? 'do' : row.status === 'wish' ? 'wish' : undefined;

@@ -122,8 +122,7 @@ describe('resolveSubject', () => {
       title: '三体',
       searched: true,
       rating: '9.1',
-      meta: '刘慈欣 / 重庆出版社 / 2016',
-      picked: true
+      meta: '刘慈欣 / 重庆出版社 / 2016'
     });
     expect(String(error.mock.calls.flat().join('\n'))).toContain('有 2 个版本');
     expect(mocks.ask).toHaveBeenCalledWith('编号，回车用 1，q 取消：');

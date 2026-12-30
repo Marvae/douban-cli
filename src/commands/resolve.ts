@@ -1,4 +1,4 @@
-import { parseIsbn, resolveBookIdByIsbn, searchBooks, type BookSearchItem } from '../api/book.js';
+import { parseIsbn, resolveBookIdByIsbn, searchBooks } from '../api/book.js';
 import { searchMovies, type SearchItem } from '../api/search.js';
 import type { SubjectKind } from '../api/subject.js';
 import { getOptionalSessionCookies } from '../auth/index.js';
@@ -16,8 +16,6 @@ export interface ResolvedSubject {
   rating?: string;
   /** Search subtitle: author / publisher / year, or movie year / type. */
   meta?: string;
-  /** The user chose this subject from an interactive list. */
-  picked?: boolean;
 }
 
 export interface ResolveOptions {
@@ -42,7 +40,7 @@ function extraField(value: string | undefined): string | undefined {
 }
 
 function bookTitleKey(title: string): string {
-  return title.toLocaleLowerCase().split(/\s*[:：]\s*/)[0] ?? title.toLocaleLowerCase();
+  return title.toLowerCase().split(/\s*[:：]/, 1)[0];
 }
 
 function movieCandidate(item: SearchItem): ResolveCandidate {
@@ -60,23 +58,13 @@ function movieCandidate(item: SearchItem): ResolveCandidate {
   };
 }
 
-function bookCandidate(item: BookSearchItem): ResolveCandidate {
-  return {
-    id: item.id,
-    title: item.title,
-    rating: item.rating,
-    rating_count: item.rating_count,
-    meta: item.meta
-  };
-}
-
 /** Exact title, then (books only) the part before a subtitle; movies skip that — sequels use a colon too. */
 function matchingChoices(kind: SubjectKind, query: string, candidates: ResolveCandidate[]): {
   choices: ResolveCandidate[];
   sameTitle: boolean;
 } {
-  const wanted = query.toLocaleLowerCase();
-  const exact = candidates.filter((item) => item.title.toLocaleLowerCase() === wanted);
+  const wanted = query.toLowerCase();
+  const exact = candidates.filter((item) => item.title.toLowerCase() === wanted);
   if (exact.length > 0) return { choices: exact, sameTitle: true };
   if (kind === 'book') {
     const prefix = candidates.filter((item) => bookTitleKey(item.title) === wanted);
@@ -106,21 +94,6 @@ function sameTitleNoun(kind: SubjectKind, count: number): string {
   return kind === 'book' ? `${count} 个版本` : `${count} 部同名作品`;
 }
 
-function formatChoiceWarning(
-  kind: SubjectKind,
-  query: string,
-  choices: ResolveCandidate[],
-  sameTitle: boolean,
-  chosen: ResolveCandidate
-): string {
-  const list = choices.map((item) => {
-    const bits = [item.id, extraField(item.rating), extraField(item.meta)].filter(Boolean).join(' ');
-    return sameTitle ? bits : `《${item.title}》 ${bits}`;
-  }).join('；');
-  if (sameTitle) return `《${chosen.title}》有 ${sameTitleNoun(kind, choices.length)}，当前 ${chosen.id}：${list}`;
-  return `未找到与“${query}”完全同名的${NOUN[kind]}，已匹配 ${chosen.id}：《${chosen.title}》。搜索结果：${list}`;
-}
-
 async function askChoiceIndex(count: number, required = false): Promise<number | null> {
   while (true) {
     const answer = (await ask(required ? '请输入条目编号，q 取消：' : '编号，回车用 1，q 取消：')).toLowerCase();
@@ -130,17 +103,6 @@ async function askChoiceIndex(count: number, required = false): Promise<number |
     if (Number.isInteger(index) && index >= 1 && index <= count) return index - 1;
     console.error(`请输入 1-${count} 的编号`);
   }
-}
-
-function toResolved(item: ResolveCandidate, picked: boolean): ResolvedSubject {
-  return {
-    id: item.id,
-    title: item.title,
-    searched: true,
-    rating: extraField(item.rating),
-    meta: extraField(item.meta),
-    ...(picked ? { picked: true } : {})
-  };
 }
 
 /**
@@ -153,8 +115,10 @@ export function formatResolvedLabel(subject: Pick<ResolvedSubject, 'id' | 'title
   return suffix ? `${label} ${suffix}` : label;
 }
 
-/** A subject ID, or for books an ISBN; anything else is rejected. Used for batch files, which never search. */
-export function parseSubjectRef(kind: SubjectKind, value: string): { id?: string; isbn?: string } {
+export type SubjectRef = { id: string } | { isbn: string };
+
+/** Batch files identify an exact subject and never search. */
+export function parseSubjectRef(kind: SubjectKind, value: string): SubjectRef {
   const text = value.trim();
   const isbn = kind === 'book' ? parseIsbn(text) : null;
   if (isbn) return { isbn };
@@ -162,13 +126,12 @@ export function parseSubjectRef(kind: SubjectKind, value: string): { id?: string
   throw new CliArgumentError(`无效${NOUN[kind]} ID${kind === 'book' ? ' 或 ISBN' : ''}: ${value}`);
 }
 
-function toMatch(item: ResolveCandidate): { id: string; title: string; rating?: string; meta?: string } {
-  return {
-    id: item.id,
-    title: item.title,
-    ...(extraField(item.rating) ? { rating: extraField(item.rating) } : {}),
-    ...(extraField(item.meta) ? { meta: extraField(item.meta) } : {})
-  };
+export async function resolveSubjectId(ref: SubjectRef): Promise<string> {
+  return 'id' in ref ? ref.id : resolveBookIdByIsbn(ref.isbn);
+}
+
+function toMatch({ id, title, rating, meta }: ResolveCandidate) {
+  return { id, title, rating: extraField(rating), meta: extraField(meta) };
 }
 
 async function pickResolved(
@@ -184,7 +147,6 @@ async function pickResolved(
   const shouldPrompt = !quiet && options.prompt !== false && canPrompt()
     && (choices.length > 1 || (options.requireChoice && !sameTitle));
   let index = 0;
-  let picked = false;
 
   if (shouldPrompt) {
     const header = sameTitle
@@ -197,22 +159,19 @@ async function pickResolved(
     const selected = await askChoiceIndex(choices.length, options.requireChoice);
     if (selected === null) throw new CliArgumentError('已取消');
     index = selected;
-    picked = true;
   } else if (choices.length > 1) {
     const message = sameTitle
       ? `《${choices[0].title}》有 ${sameTitleNoun(kind, choices.length)}，请指定其中一个`
       : `未找到与“${query}”完全同名的${NOUN[kind]}，请从搜索结果中指定`;
     throw new AmbiguousMatchError(message, choices.map(toMatch));
   } else if (!sameTitle) {
-    if (quiet) printWarnings([formatChoiceWarning(kind, query, choices, false, choices[0])]);
-    else {
-      console.log(`\n🔎 未找到与“${query}”完全同名的${NOUN[kind]}，已匹配搜索第一条：`);
-      console.log(`  1  ${formatChoice(choices[0], true)}`);
-    }
+    const message = `未找到与“${query}”完全同名的${NOUN[kind]}，已匹配 ${formatChoice(choices[0], true)}`;
+    if (quiet) printWarnings([message]);
+    else console.log(`\n🔎 ${message}`);
   }
 
-  const resolved = toResolved(choices[index], picked);
-  if (!quiet && (picked || sameTitle)) {
+  const resolved = { ...toMatch(choices[index]), searched: true };
+  if (!quiet && (shouldPrompt || sameTitle)) {
     console.log(`\n🔎 已匹配为 ${formatResolvedLabel(resolved)}`);
   }
   return resolved;
@@ -242,7 +201,7 @@ export async function resolveSubject(
   const cookies = await getOptionalSessionCookies();
   const candidates = kind === 'movie'
     ? (await searchMovies(query, 0, 10, { cookies, warnings })).map(movieCandidate)
-    : (await searchBooks(query, 0, 10, { cookies, warnings })).map(bookCandidate);
+    : await searchBooks(query, 0, 10, { cookies, warnings });
   printWarnings(warnings);
   return pickResolved(kind, query, candidates, quiet, options);
 }

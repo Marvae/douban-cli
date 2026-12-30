@@ -9,7 +9,6 @@ import {
   type RecordPatch
 } from '../api/record.js';
 import type { SubjectActionKind, SubjectInterest } from '../api/mutations.js';
-import { resolveBookIdByIsbn } from '../api/book.js';
 import { getSubjectTitle } from '../api/subject.js';
 import { canPrompt } from '../ui/prompt.js';
 import { readEditFile, STATUS_KEYS } from './edit-file.js';
@@ -18,7 +17,7 @@ import { commentPatch, nextDelayMs, runReview, type Operation, type WriteItem, t
 import { withSpinner } from '../ui/spinner.js';
 import { CliArgumentError, createErrorPayload, withErrorHandler } from '../utils/error.js';
 import { validateReviewOutput, type ReviewOutput } from './review-output.js';
-import { formatResolvedLabel, parseSubjectRef, resolveSubject } from './resolve.js';
+import { formatResolvedLabel, parseSubjectRef, resolveSubject, resolveSubjectId } from './resolve.js';
 import { parseDelaySeconds, sleep } from '../utils/timing.js';
 import { formatStars, STATUS_LABELS, subjectLabel } from '../ui/output.js';
 
@@ -123,18 +122,17 @@ async function runWrites(items: WriteItem[], opts: WriteOptions, profile: KindPr
 
   for (let index = 0; index < items.length; index += 1) {
     const item = items[index];
-    const { isbn } = item.ref;
-    const name = item.ref.id ?? `ISBN ${isbn}`;
+    const name = 'id' in item.ref ? item.ref.id : `ISBN ${item.ref.isbn}`;
     try {
       const [change, title] = await withSpinner(`正在处理 ${name}...`, async () => {
-        const id = item.ref.id ?? await resolveBookIdByIsbn(isbn ?? '');
+        const id = await resolveSubjectId(item.ref);
         return Promise.all([
           operation === 'remove' ? removeSubjectRecord(profile.kind, id, auth.cookies, options)
             : editSubjectRecord(profile.kind, id, operation === 'comment' ? before => commentPatch(before, item.patch) : item.patch, auth.cookies, options),
           item.title ? Promise.resolve(item.title) : lookupTitle(profile.kind, id)
         ]);
       }, !opts.json);
-      results.push({ id: change.after.id, ...(isbn ? { isbn } : {}), ...(title ? { title } : {}), ok: true, ...change });
+      results.push({ ...item.ref, id: change.after.id, title, ok: true, ...change });
       if (!opts.json) console.log(`✓ ${subjectLabel(change.after.id, title)} ${describeChange(change)}`);
     } catch (error) {
       const { code, message } = createErrorPayload(error, { command: profile.prefix + 'record' }).error;

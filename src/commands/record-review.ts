@@ -1,4 +1,4 @@
-import { resolveBookIdByIsbn } from '../api/book.js';
+import { resolveSubjectId, type SubjectRef } from './resolve.js';
 import { getSubjectTitle, type SubjectKind } from '../api/subject.js';
 import {
   applyRecordPatch, editSubjectRecord, getSubjectRecord, removeSubjectRecord,
@@ -14,7 +14,7 @@ import { sleep } from '../utils/timing.js';
 
 export type Operation = 'patch' | 'comment' | 'remove' | 'editor';
 export interface WriteTarget {
-  ref: { id?: string; isbn?: string };
+  ref: SubjectRef;
   title?: string;
 }
 export interface WriteItem extends WriteTarget {
@@ -45,7 +45,7 @@ export async function runReview(items: WriteItem[], kind: SubjectKind, operation
   const drafts: RecordDraft[] = [];
   const seen = new Set<string>();
   for (const [index, item] of items.entries()) {
-    const id = item.ref.id ?? await resolveBookIdByIsbn(item.ref.isbn!);
+    const id = await resolveSubjectId(item.ref);
     if (seen.has(id)) throw new CliArgumentError(`条目 ${id} 重复，请合并后再预览`);
     seen.add(id);
     const [before, title] = await withSpinner(`正在读取 ${index + 1}/${items.length}…`, () => Promise.all([
