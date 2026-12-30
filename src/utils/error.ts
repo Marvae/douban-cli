@@ -221,7 +221,7 @@ function classifyError(error: unknown, message: string): CliErrorCode {
 }
 
 function isJsonOutputRequested(argv: readonly string[] = process.argv.slice(2)): boolean {
-  return argv.includes('--json') || argv.includes('--meta');
+  return argv.includes('--json') || argv.includes('--meta') || argv.includes('--media');
 }
 
 /** The next step depends on what failed; a command's own example only helps with argument mistakes. */

@@ -15,6 +15,7 @@ import {
   getSubjectReviews,
   listSubjectCollection,
   resolveRecommendations,
+  subjectCover,
   type SubjectCommentItem,
   type SubjectRecommendation,
   type SubjectPaginatedResult,
@@ -56,6 +57,8 @@ export interface MovieDetail {
   title: string;
   year: string;
   original_title: string;
+  cover: string;
+  trailers: Array<{ title: string; url: string }>;
   rating: string;
   /** Why there is no rating, such as 暂无评分 or 尚未上映; empty when rated. */
   rating_note: string;
@@ -100,6 +103,9 @@ interface MobileMovieResponse {
   intro?: string;
   rating?: { value?: number };
   null_rating_reason?: unknown;
+  cover_url?: unknown;
+  pic?: unknown;
+  trailers?: unknown;
   vendors?: unknown;
   linewatches?: unknown;
   vendor_desc?: unknown;
@@ -199,7 +205,7 @@ export function parseMovieVendors(vendors: unknown, linewatches: unknown): Movie
 }
 
 /** Movie or series detail from the mobile API; series take their episode count from the TV endpoint. */
-export async function getMovieDetail(id: string): Promise<MovieDetail> {
+export async function getMovieDetail(id: string, { media = false } = {}): Promise<MovieDetail> {
   const movieId = id.trim();
   if (!/^\d+$/.test(movieId)) throw new Error('电影 ID 必须是纯数字');
 
@@ -207,7 +213,7 @@ export async function getMovieDetail(id: string): Promise<MovieDetail> {
   const headers = { Referer: `https://m.douban.com/movie/subject/${movieId}/` };
   const [data, recommendations] = await Promise.all([
     fetchJson<MobileMovieResponse>(url, headers),
-    resolveRecommendations('movie', movieId, [])
+    resolveRecommendations('movie', movieId, [], media)
   ]);
   const title = normalizeTitle(data?.title ?? '');
   if (!title) throw new ResponseSchemaError('电影详情接口未返回标题', url);
@@ -219,6 +225,13 @@ export async function getMovieDetail(id: string): Promise<MovieDetail> {
     type: data.type === 'tv' ? 'tv' : 'movie',
     year: cleanText(String(data.year ?? '')),
     original_title: normalizeTitle(data.original_title ?? ''),
+    cover: subjectCover(data) ?? '',
+    // Use stable Douban pages, not expiring video URLs.
+    trailers: Array.isArray(data.trailers) ? data.trailers.flatMap(item => {
+      if (!isRecord(item) || !(typeof item.id === 'string' || typeof item.id === 'number') || !/^\d+$/.test(String(item.id))) return [];
+      const title = typeof item.title === 'string' ? cleanText(item.title) : '预告片';
+      return [{ title, url: `${BASE}/trailer/${item.id}/` }];
+    }) : [],
     // Douban reports unrated titles as 0.
     rating: typeof rating === 'number' && rating > 0 ? rating.toFixed(1) : '-',
     rating_note: !(typeof rating === 'number' && rating > 0) && typeof data.null_rating_reason === 'string'

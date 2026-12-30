@@ -72,16 +72,23 @@ describe('movie and book sources', () => {
       requested.push(new URL(url).pathname);
       if (url.includes('/recommendations')) return Response.json([]);
       if (url.includes('/movie/123')) {
-        return Response.json({ type: 'movie', title: '测试电影', year: '2026', intro: '简介', rating: { value: 8.8 }, directors: [{ name: '导演甲' }] });
+        return Response.json({
+          type: 'movie', title: '测试电影', year: '2026', intro: '简介', rating: { value: 8.8 }, directors: [{ name: '导演甲' }],
+          cover_url: 'not an image', pic: { large: 'https://img3.doubanio.com/cover.jpg' },
+          trailers: [null, { id: '../bad' }, { id: '42', title: '中文预告', video_url: 'expiring' }]
+        });
       }
       if (url.includes('/movie/456')) return Response.json({ type: 'tv', title: '测试剧集', rating: { value: 0 } });
       if (url.includes('/tv/456')) return Response.json({ episodes_count: 12 });
       return htmlResponse('forbidden', 403);
     }));
 
-    await expect(getMovieDetail('123')).resolves.toMatchObject({
-      title: '测试电影', type: 'movie', year: '2026', rating: '8.8', summary: '简介', directors: ['导演甲']
+    const detail = await getMovieDetail('123');
+    expect(detail).toMatchObject({
+      title: '测试电影', type: 'movie', year: '2026', rating: '8.8', summary: '简介', directors: ['导演甲'],
+      cover: 'https://img3.doubanio.com/cover.jpg'
     });
+    expect(detail.trailers).toEqual([{ title: '中文预告', url: 'https://movie.douban.com/trailer/42/' }]);
     expect(requested.sort()).toEqual(['/rexxar/api/v2/movie/123', '/rexxar/api/v2/movie/123/recommendations']);
 
     requested.length = 0;

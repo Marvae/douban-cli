@@ -420,8 +420,9 @@ export function registerMovieCommands(program: Command): void {
   program
     .command('movie <id-or-title>')
     .helpGroup('电影:')
-    .description('电影详情和相似推荐（ID 或片名）；剧集加 --episode 看单集')
+    .description('电影详情、演员、预告和相似推荐（--json 含海报链接）；剧集加 --episode 看单集')
     .option('--episode <n>', '剧集的第 n 集：本集名称、播放时间、剧情简介；登录后含本集原名')
+    .addOption(new Option('--media', '以 JSON 输出，给相似推荐附上海报和主创摘要').implies({ json: true }).conflicts('episode'))
     .option('--json', '以 JSON 输出')
     .action(withErrorHandler((args) => ({
       command: 'movie',
@@ -458,7 +459,7 @@ export function registerMovieCommands(program: Command): void {
 
       const detail = await withSpinner(
         '正在获取电影详情...',
-        () => getMovieDetail(movieId),
+        () => getMovieDetail(movieId, { media: opts.media }),
         !opts.json
       );
 
@@ -486,6 +487,8 @@ export function registerMovieCommands(program: Command): void {
           const vendors = detail.vendors.map((vendor) => (vendor.payment ? `${vendor.name}（${vendor.payment}）` : vendor.name));
           console.log(`播放: ${vendors.join(' / ')}${detail.vendor_note ? ` · ${detail.vendor_note}` : ''}`);
         }
+        const trailer = detail.trailers[0];
+        if (trailer) console.log(`预告: ${trailer.title}  ${trailer.url}`);
         console.log(`语言: ${formatDetailList(detail.languages)}`);
         console.log(`短评: ${detail.comment_count.toLocaleString()}`);
         console.log(`影评: ${detail.review_count.toLocaleString()}`);

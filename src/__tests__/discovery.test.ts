@@ -51,7 +51,7 @@ describe('discovery', () => {
 
   it('asks the mobile API for recommendations only when the page has none', async () => {
     const fetchMock = vi.fn(async () => Response.json([
-      { id: '1292720', title: '阿甘正传', rating: { value: 9.5 } },
+      { id: '1292720', title: '阿甘正传', rating: { value: 9.5 }, pic: { large: 'https://img3.doubanio.com/cover.jpg' }, card_subtitle: '1994 / 美国' },
       { id: 'bad', title: '无效条目' }
     ]));
     vi.stubGlobal('fetch', fetchMock);
@@ -61,6 +61,9 @@ describe('discovery', () => {
     expect(fetchMock).not.toHaveBeenCalled();
     await expect(resolveRecommendations('movie', '1292052', [])).resolves.toEqual([
       { id: '1292720', title: '阿甘正传', rating: '9.5', url: 'https://movie.douban.com/subject/1292720/' }
+    ]);
+    await expect(resolveRecommendations('movie', '1292052', [], true)).resolves.toMatchObject([
+      { id: '1292720', cover: 'https://img3.doubanio.com/cover.jpg', meta: '1994 / 美国' }
     ]);
     fetchMock.mockResolvedValueOnce(Response.json({ msg: 'unexpected' }));
     await expect(resolveRecommendations('book', '2567698', undefined)).resolves.toEqual([]);

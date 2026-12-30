@@ -97,6 +97,15 @@ export interface SubjectRecommendation {
   title: string;
   rating: string;
   url: string;
+  cover?: string;
+  meta?: string;
+}
+
+/** Detail and recommendation cards expose the same picture in different fields. */
+export function subjectCover(item: { cover_url?: unknown; pic?: unknown }): string | undefined {
+  const pic = isRecord(item.pic) ? item.pic : {};
+  return [item.cover_url, pic.large, pic.normal].find((value): value is string =>
+    typeof value === 'string' && /^https:\/\/[\w-]+\.doubanio\.com\/\S+$/.test(value));
 }
 
 /**
@@ -106,7 +115,8 @@ export interface SubjectRecommendation {
 export async function resolveRecommendations(
   kind: SubjectKind,
   subjectId: string,
-  fromPage: SubjectRecommendation[] | undefined
+  fromPage: SubjectRecommendation[] | undefined,
+  includeMedia = false
 ): Promise<SubjectRecommendation[]> {
   if (fromPage && fromPage.length > 0) return fromPage;
   const url = `https://m.douban.com/rexxar/api/v2/${kind}/${subjectId}/recommendations?count=10`;
@@ -119,7 +129,12 @@ export async function resolveRecommendations(
       if (!/^\d+$/.test(id) || !title) return [];
       const value = isRecord(item.rating) ? item.rating.value : undefined;
       const rating = typeof value === 'number' && value > 0 ? value.toFixed(1) : '-';
-      return [{ id, title, rating, url: `https://${kind}.douban.com/subject/${id}/` }];
+      const card: SubjectRecommendation = { id, title, rating, url: `https://${kind}.douban.com/subject/${id}/` };
+      if (includeMedia) {
+        card.cover = subjectCover(item);
+        if (typeof item.card_subtitle === 'string') card.meta = cleanText(item.card_subtitle);
+      }
+      return [card];
     });
   } catch (error) {
     debug('subject', `推荐接口失败: ${error instanceof Error ? error.message : String(error)}`);
