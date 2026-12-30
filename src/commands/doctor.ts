@@ -3,11 +3,9 @@ import { Command } from 'commander';
 import { getCurrentUserProfile } from '../api/account.js';
 import { getNowShowing } from '../api/movie.js';
 import { searchMovies } from '../api/search.js';
-import { detectAuthSession } from '../auth/index.js';
+import { detectAuthSession, sessionExpiry } from '../auth/index.js';
 import { resolveCliStoragePaths } from '../storage/paths.js';
 import { withErrorHandler } from '../utils/error.js';
-
-const MIN_NODE = [22, 13] as const;
 
 type CheckStatus = 'ok' | 'warn' | 'fail';
 interface Check {
@@ -38,10 +36,8 @@ async function probe(name: string, run: () => Promise<string>): Promise<Check> {
 }
 
 async function runDoctor(online: boolean) {
-  const checks: Check[] = [];
-  const [major, minor] = process.versions.node.split('.').map(Number);
-  const nodeOk = major > MIN_NODE[0] || (major === MIN_NODE[0] && minor >= MIN_NODE[1]);
-  checks.push({ name: 'Node.js', status: nodeOk ? 'ok' : 'fail', detail: `${process.versions.node}${nodeOk ? '' : `，需要 ${MIN_NODE.join('.')}+`}` });
+  // The CLI entry point rejects unsupported Node versions before dispatch.
+  const checks: Check[] = [{ name: 'Node.js', status: 'ok', detail: process.versions.node }];
 
   const paths = resolveCliStoragePaths();
   checks.push(permissionCheck('登录缓存文件', paths.authCachePath));
@@ -51,10 +47,10 @@ async function runDoctor(online: boolean) {
   if (!session) {
     checks.push({ name: '登录态', status: 'warn', detail: '未登录：公开查询可用，搜索容易被限流；运行 douban login' });
   } else {
-    const ageDays = Math.floor((Date.now() - Date.parse(session.updatedAt)) / 86_400_000);
+    const { daysLeft, expiringSoon } = sessionExpiry(session.updatedAt);
     const who = session.accountName ? `${session.accountName} (${session.accountId})` : session.accountId || '未知账号';
-    const left = 30 - ageDays;
-    checks.push({ name: '登录态', status: left > 3 ? 'ok' : 'warn', detail: `${who}，来源 ${session.source}，${left > 0 ? `${left} 天后过期` : '已过期'}${left > 3 ? '' : '，请重新运行 douban login'}` });
+    const expiry = daysLeft ? `${daysLeft} 天后过期` : '已过期';
+    checks.push({ name: '登录态', status: expiringSoon ? 'warn' : 'ok', detail: `${who}，来源 ${session.source}，${expiry}${expiringSoon ? '，请重新运行 douban login' : ''}` });
   }
 
   const auth: { cached: boolean; verified: boolean | null } = { cached: Boolean(session), verified: null };

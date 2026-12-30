@@ -9,7 +9,14 @@ import {
 } from './cache.js';
 import { type AuthSession, type VerifiedAuthSession, stripControlCharacters } from './cookies.js';
 
-const EXPIRY_WARNING_DAYS = 3;
+const DAY_MS = 86_400_000;
+
+export function sessionExpiry(updatedAt: string) {
+  const remaining = Date.parse(updatedAt) + AUTH_CACHE_MAX_AGE_MS - Date.now();
+  const daysLeft = Math.max(0, Math.ceil(remaining / DAY_MS));
+  return { daysLeft, expiringSoon: daysLeft <= 3 };
+}
+
 async function verifyAuthSession(session: AuthSession): Promise<VerifiedAuthSession> {
   const profile = await getCurrentUserProfile(session.cookies);
   const accountId = stripControlCharacters(profile.id);
@@ -89,7 +96,7 @@ export async function ensureAuth(): Promise<VerifiedAuthSession> {
   const cached = readAuthCache();
   if (!cached) {
     throw new Error(expiredCacheDiscarded()
-      ? '本地登录已过期（保存超过 30 天）'
+      ? `本地登录已过期（保存超过 ${AUTH_CACHE_MAX_AGE_MS / DAY_MS} 天）`
       : '还没有登录豆瓣');
   }
 
@@ -105,10 +112,8 @@ export async function ensureAuth(): Promise<VerifiedAuthSession> {
     });
   }
 
-  const daysLeft = Math.ceil((Date.parse(cached.updatedAt) + AUTH_CACHE_MAX_AGE_MS - Date.now()) / 86_400_000);
-  if (daysLeft <= EXPIRY_WARNING_DAYS) {
-    console.error(`⚠️ 本地登录将在 ${Math.max(daysLeft, 0)} 天内过期，届时运行 douban login 重新登录`);
-  }
+  const { daysLeft, expiringSoon } = sessionExpiry(cached.updatedAt);
+  if (expiringSoon) console.error(`⚠️ 本地登录将在 ${daysLeft} 天内过期，届时运行 douban login 重新登录`);
 
   if (cached.accountId && cached.accountId !== verified.accountId) {
     clearAuthCache();

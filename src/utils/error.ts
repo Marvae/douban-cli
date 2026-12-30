@@ -129,7 +129,7 @@ function typedCommandPath(argv: readonly string[] = process.argv.slice(2)): stri
 }
 
 function isCommanderError(error: unknown): error is CommanderErrorLike {
-  return error instanceof Error && 'code' in error && String((error as CommanderErrorLike).code).startsWith('commander.');
+  return error instanceof Error && 'code' in error && String(error.code).startsWith('commander.');
 }
 
 function structuredErrorCode(error: unknown): CliErrorCode | undefined {
@@ -138,12 +138,8 @@ function structuredErrorCode(error: unknown): CliErrorCode | undefined {
 
   while (current instanceof Error && !visited.has(current)) {
     visited.add(current);
-    const structuredCode = 'code' in current
-      ? String((current as Error & { code?: unknown }).code || '')
-      : '';
-    const structuredStatus = 'status' in current
-      ? Number((current as Error & { status?: unknown }).status)
-      : Number.NaN;
+    const structuredCode = 'code' in current ? String(current.code) : '';
+    const structuredStatus = 'status' in current ? Number(current.status) : Number.NaN;
 
     if (structuredCode === 'NETWORK') return 'NETWORK_ERROR';
     if (structuredCode === 'INVALID_ARGUMENT') return 'INVALID_ARGUMENT';
@@ -190,8 +186,7 @@ function classifyError(error: unknown, message: string): CliErrorCode {
     normalized.includes('http 401') ||
     normalized.includes('cookie') ||
     normalized.includes('login') ||
-    message.includes('登录') ||
-    message.includes('登录态')
+    message.includes('登录')
   ) {
     return 'AUTH_REQUIRED';
   }

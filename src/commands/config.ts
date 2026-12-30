@@ -1,7 +1,7 @@
 import { Command } from 'commander';
 import { readConfig, writeConfig } from '../storage/config.js';
 import { resolveCliStoragePaths } from '../storage/paths.js';
-import { withErrorHandler } from '../utils/error.js';
+import { CliArgumentError, withErrorHandler } from '../utils/error.js';
 
 export function registerConfigCommand(program: Command): void {
   program
@@ -18,7 +18,7 @@ export function registerConfigCommand(program: Command): void {
 
       if (opts.user !== undefined) {
         const userId = String(opts.user).trim();
-        if (!userId) throw new Error('用户 ID 不能为空');
+        if (!userId) throw new CliArgumentError('用户 ID 不能为空');
         current.user = userId;
         writeConfig(current);
       }

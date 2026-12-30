@@ -5,6 +5,6 @@ export { clearAuthCache } from './cache.js';
 export type { BrowserName, BrowserCookieTarget, LoginOptions, BrowserCookieReader } from './browser-cookies.js';
 export { asBrowserName, resolveBrowserCookieTarget, storedDoubanLoginStamp } from './browser-cookies.js';
 export { browserFromSystemIdentifier, detectDefaultBrowser, resolveLoginLaunchCommand } from './browser-open.js';
-export { detectAuthSession, getOptionalSessionCookies, ensureAuth } from './session.js';
+export { detectAuthSession, getOptionalSessionCookies, ensureAuth, sessionExpiry } from './session.js';
 export type { CookieInputStream } from './login.js';
 export { loginFromCookieStdin, loginFromCookieFile, assertInteractiveLogin, loginFromBrowserCookies, loginWithBrowser } from './login.js';

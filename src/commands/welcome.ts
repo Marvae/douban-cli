@@ -1,4 +1,4 @@
-import { detectAuthSession } from '../auth/index.js';
+import { detectAuthSession, sessionExpiry } from '../auth/index.js';
 import { getDisplayWidth, padDisplayEnd } from '../ui/text.js';
 
 const COMMON_COMMANDS: Array<[string, string]> = [
@@ -15,9 +15,9 @@ const COMMON_COMMANDS: Array<[string, string]> = [
 async function loginStatus(): Promise<string> {
   const session = await detectAuthSession().catch(() => null);
   if (!session) return '未登录 · 运行 douban login 后可以标记、评分、写短评，并导出自己的记录';
-  const daysLeft = 30 - Math.floor((Date.now() - Date.parse(session.updatedAt)) / 86_400_000);
+  const { daysLeft, expiringSoon } = sessionExpiry(session.updatedAt);
   const who = session.accountName || session.accountId || '已登录';
-  return `已登录：${who}${daysLeft <= 3 ? ` · ${Math.max(daysLeft, 0)} 天内过期，到时运行 douban login` : ''}`;
+  return `已登录：${who}${expiringSoon ? ` · ${daysLeft} 天内过期，到时运行 douban login` : ''}`;
 }
 
 /** Shown when `douban` runs without arguments; reads only the local login cache. */

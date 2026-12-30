@@ -1,9 +1,11 @@
+import { CliArgumentError } from './error.js';
+
 export function parseDelaySeconds(value: string | undefined, fallback = Number.NaN): number {
   if (typeof value === 'undefined' || value.trim() === '') return fallback;
 
   const parsed = Number(value);
   if (!Number.isFinite(parsed) || parsed < 0) {
-    throw new Error('--delay 必须是非负数字');
+    throw new CliArgumentError('--delay 必须是非负数字');
   }
   return parsed;
 }
