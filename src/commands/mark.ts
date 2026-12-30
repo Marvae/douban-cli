@@ -155,7 +155,7 @@ function describeRecord(record: SubjectRecord, profile: KindProfile): string {
   const parts = [profile.statusLabels[record.status]];
   if (record.rating) parts.push(formatStars(record.rating));
   if (record.tags.length > 0) parts.push(`标签:${record.tags.join(' ')}`);
-  if (record.private) parts.push('仅自己可见');
+  if (record.status !== 'none') parts.push(record.private ? '仅自己可见' : '公开');
   if (record.comment) parts.push(`“${record.comment.length > 30 ? `${record.comment.slice(0, 30)}…` : record.comment}”`);
   return parts.join(' · ');
 }
@@ -218,9 +218,9 @@ async function runWrites(
 function addWriteOptions(command: Command, batchHelp: string): Command {
   return command
     .option('--tags <tags>', '设置标签（逗号或空格分隔，覆盖原有标签）')
-    .option('--private', '设为仅自己可见')
-    .option('--public', '设为公开')
-    .option('--dry-run', '只预览修改，不提交')
+    .option('--private', '仅自己可见（新增默认私密，修改沿用原可见性）')
+    .option('--public', '设为公开（不发广播）')
+    .option('--dry-run', '预览修改和可见性，不提交')
     .option('--file <path>', batchHelp)
     .option('--delay <seconds>', '批量请求间隔（秒），默认随机 1-2 秒')
     .option('--json', '以 JSON 输出');

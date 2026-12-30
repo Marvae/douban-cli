@@ -6,7 +6,7 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-// Shape captured from movie.douban.com/j/subject/<id>/interest for a private, rated record.
+// Private, rated form with a simulated hidden share field alongside the checkbox.
 function formPayload(record: { status?: string; rating?: string; comment?: string; tags?: string[]; private?: boolean } = {}) {
   const status = record.status ?? 'collect';
   return {
@@ -20,7 +20,9 @@ function formPayload(record: { status?: string; rating?: string; comment?: strin
       <input id="foldcollect" name="foldcollect" value="F" type="hidden"/>
       <input name="tags" type="text" class="inp-tags">
       <textarea name="comment" class="comment" maxlength="350">${record.comment ?? '好看 &amp; 值得'}</textarea>
+      <input name="private" type="hidden" value="off" />
       <input id="inp-private" name="private" type="checkbox" ${record.private === false ? '' : 'checked=&#34;checked&#34;'} />
+      <input name="share-shuo" value="douban" type="hidden" />
       <input id="share-shuo" name="share-shuo" value="douban" type="checkbox" />
       <input name="save" type="submit" value="保存">
     </form>`
@@ -66,6 +68,26 @@ describe('record form', () => {
     const change = await editSubjectRecord('movie', '1292052', { private: false }, 'dbcl2=FAKE; ck=FAKECK', { dryRun: true });
 
     expect(change).toMatchObject({ dryRun: true, changed: true, after: { private: false } });
+    expect(fetchMock).toHaveBeenCalledOnce();
+  });
+
+  it('defaults only new marks to private and honors explicit public visibility', async () => {
+    const unmarked = formPayload({ status: '', private: false });
+    vi.stubGlobal('fetch', vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(Response.json(unmarked))
+      .mockResolvedValueOnce(Response.json(unmarked))
+      .mockResolvedValueOnce(Response.json(formPayload({ private: false }))));
+    const preview = (visibility?: boolean) => editSubjectRecord('movie', '123', { status: 'do', private: visibility }, 'fake', { dryRun: true });
+    expect((await preview()).after.private).toBe(true);
+    expect((await preview(false)).after.private).toBe(false);
+    expect((await preview()).after.private).toBe(false);
+  });
+
+  it('refuses a stale preview before posting if the user edited the record elsewhere', async () => {
+    const expectedBefore = parseRecordForm(formPayload(), 'movie', '123').record;
+    const fetchMock = vi.fn<typeof fetch>().mockResolvedValueOnce(Response.json(formPayload({ comment: '刚在网页上修改' })));
+    vi.stubGlobal('fetch', fetchMock);
+    await expect(editSubjectRecord('movie', '123', { rating: 5 }, 'fake', { expectedBefore })).rejects.toThrow('预览后已变化');
     expect(fetchMock).toHaveBeenCalledOnce();
   });
 

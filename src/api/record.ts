@@ -39,6 +39,8 @@ export interface RecordChange {
 export interface RecordWriteOptions {
   dryRun?: boolean;
   ck?: string;
+  /** The original state the user reviewed before confirming. */
+  expectedBefore?: SubjectRecord;
 }
 
 const MAX_COMMENT_LENGTH = 350;
@@ -88,7 +90,8 @@ export function parseRecordForm(payload: unknown, kind: SubjectActionKind, id: s
   if (status !== 'none' && !STATUSES.has(status)) throw new ResponseSchemaError(`无法识别收藏状态：${rawStatus}`, url);
 
   const ratingField = named('rating')[0];
-  const privateField = named('private')[0];
+  // A hidden fallback can precede the checkbox and does not reflect visibility.
+  const privateField = named('private').find(field => field.get('type')?.toLowerCase() === 'checkbox');
   const commentMatch = html.match(/<textarea\b[^>]*\bname=["']?comment\b[^>]*>([\s\S]*?)<\/textarea>/i);
   if (!ratingField || !privateField || !commentMatch || named('tags').length === 0) {
     throw new ResponseSchemaError('编辑表单缺少评分、短评、标签或可见性字段，无法安全保留原记录', url);
@@ -107,7 +110,7 @@ export function parseRecordForm(payload: unknown, kind: SubjectActionKind, id: s
   const passthrough: Record<string, string> = {};
   for (const field of fields) {
     const name = field.get('name');
-    if (name && field.get('type') === 'hidden' && name !== 'rating' && name !== 'ck') {
+    if (name && field.get('type') === 'hidden' && !['rating', 'private', 'ck', 'share-shuo'].includes(name)) {
       passthrough[name] = field.get('value') ?? '';
     }
   }
@@ -140,7 +143,7 @@ export async function getSubjectRecord(kind: SubjectActionKind, id: string, cook
   return (await readRecordForm(kind, id, cookies)).record;
 }
 
-function applyRecordPatch(before: SubjectRecord, patch: RecordPatch): SubjectRecord {
+export function applyRecordPatch(before: SubjectRecord, patch: RecordPatch): SubjectRecord {
   if (patch.rating != null && !(Number.isInteger(patch.rating) && patch.rating >= 1 && patch.rating <= 5)) {
     throw new Error('评分必须是 1-5 的整数');
   }
@@ -161,16 +164,22 @@ function applyRecordPatch(before: SubjectRecord, patch: RecordPatch): SubjectRec
     rating,
     comment: patch.comment !== undefined ? patch.comment.replace(/\r\n/g, '\n') : before.comment,
     tags: patch.tags !== undefined ? [...new Set(patch.tags)] : before.tags,
-    private: patch.private ?? before.private
+    private: patch.private ?? (before.status === 'none' || before.private)
   };
 }
 
-function sameRecord(a: SubjectRecord, b: SubjectRecord): boolean {
-  return a.status === b.status
+export function sameRecord(a: SubjectRecord, b: SubjectRecord): boolean {
+  return a.kind === b.kind && a.id === b.id && a.status === b.status
     && a.rating === b.rating
     && a.comment.trim() === b.comment.trim()
     && a.private === b.private
     && [...a.tags].sort().join('\n') === [...b.tags].sort().join('\n');
+}
+
+function checkPreview(before: SubjectRecord, expected?: SubjectRecord): void {
+  if (expected && !sameRecord(before, expected)) {
+    throw new Error('记录在预览后已变化，未提交。请重新预览');
+  }
 }
 
 /**
@@ -185,6 +194,7 @@ export async function editSubjectRecord(
   options: RecordWriteOptions = {}
 ): Promise<RecordChange> {
   const { record: before, passthrough } = await readRecordForm(kind, id, cookies);
+  checkPreview(before, options.expectedBefore);
   const after = applyRecordPatch(before, typeof patch === 'function' ? patch(before) : patch);
   const changed = !sameRecord(before, after);
   if (options.dryRun || !changed) return { before, after, changed, dryRun: Boolean(options.dryRun) };
@@ -213,6 +223,7 @@ export async function removeSubjectRecord(
   options: RecordWriteOptions = {}
 ): Promise<RecordChange> {
   const before = await getSubjectRecord(kind, id, cookies);
+  checkPreview(before, options.expectedBefore);
   const after: SubjectRecord = { ...before, status: 'none', rating: null, comment: '', tags: [], private: false };
   const changed = before.status !== 'none';
   if (options.dryRun || !changed) return { before, after, changed, dryRun: Boolean(options.dryRun) };
