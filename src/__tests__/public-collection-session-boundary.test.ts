@@ -1,56 +1,42 @@
-import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import os from 'node:os';
-import path from 'node:path';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { Readable } from 'node:stream';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { getUserCollectionPage } from '../api/collection.ts';
+import { loginFromCookieStdin } from '../auth/index.ts';
+import { tempDir } from './temp-dir.ts';
 
-let directory: string;
-let originalCliHome: string | undefined;
 const fixture = readFileSync(new URL('./fixtures/movie-collection-page.html', import.meta.url), 'utf8');
+const readPublic = () => getUserCollectionPage({ kind: 'movie', userId: 'someone-else', status: 'collect', count: 2 });
+let storage: string;
 
 beforeEach(() => {
-  directory = mkdtempSync(path.join(os.tmpdir(), 'douban-pr3-review-'));
-  originalCliHome = process.env.DOUBAN_CLI_HOME;
-  process.env.DOUBAN_CLI_HOME = path.join(directory, 'storage');
-  vi.spyOn(os, 'homedir').mockReturnValue(directory);
-  vi.resetModules();
+  const home = tempDir();
+  storage = join(home, 'storage');
+  vi.stubEnv('HOME', home);
+  vi.stubEnv('USERPROFILE', home);
+  vi.stubEnv('DOUBAN_CLI_HOME', storage);
+  vi.stubGlobal('fetch', vi.fn(async () => new Response(fixture, { headers: { 'Content-Type': 'text/html' } })));
 });
 
 afterEach(() => {
-  if (originalCliHome === undefined) delete process.env.DOUBAN_CLI_HOME;
-  else process.env.DOUBAN_CLI_HOME = originalCliHome;
+  vi.unstubAllEnvs();
   vi.unstubAllGlobals();
-  vi.restoreAllMocks();
-  vi.resetModules();
-  rmSync(directory, { recursive: true, force: true });
 });
 
-it('public getUserCollectionPage stays anonymous even with a cached CLI session', async () => {
-  const fetchMock = vi.fn().mockImplementation(async () => new Response(
-    '<a class="lnk-mine" href="https://www.douban.com/people/alice/">Alice</a>',
-    { headers: { 'Content-Type': 'text/html' } }
-  ));
-  vi.stubGlobal('fetch', fetchMock);
-  const auth = await import('../auth/index.ts');
-  await auth.loginFromCookieStdin(Readable.from(['dbcl2=REVIEW_FAKE_ACCOUNT; ck=REVIEW_FAKE_CSRF']));
-  fetchMock.mockClear();
-  fetchMock.mockImplementation(async () => new Response(fixture, { headers: { 'Content-Type': 'text/html' } }));
-  const api = await import('../api/collection.ts');
-  const page = await api.getUserCollectionPage({ kind: 'movie', userId: 'someone-else', status: 'collect', start: 0, count: 2 });
-  expect(page.items).toHaveLength(2);
-  expect(fetchMock).toHaveBeenCalledOnce();
-  expect(new Headers(fetchMock.mock.calls[0]?.[1]?.headers).get('Cookie')).toBeNull();
+it('reads public collections anonymously even with a valid cached login', async () => {
+  vi.mocked(fetch).mockResolvedValueOnce(new Response('<a class="lnk-mine" href="https://www.douban.com/people/alice/">Alice</a>'));
+  await loginFromCookieStdin(Readable.from(['dbcl2=fixture; ck=sample']));
+  vi.mocked(fetch).mockClear();
+  expect((await readPublic()).items).toHaveLength(2);
+  expect(fetch).toHaveBeenCalledOnce();
+  expect(new Headers(vi.mocked(fetch).mock.calls[0][1]?.headers).has('Cookie')).toBe(false);
 });
 
-it('public getUserCollectionPage does not modify a malformed CLI auth cache', async () => {
-  const storage = path.join(directory, 'storage');
+it('leaves a malformed local cache untouched on public reads', async () => {
   mkdirSync(storage, { mode: 0o700 });
-  const cache = path.join(storage, 'auth.json');
+  const cache = join(storage, 'auth.json');
   writeFileSync(cache, '{malformed-cache', { mode: 0o600 });
-  vi.stubGlobal('fetch', vi.fn().mockImplementation(async () => new Response(fixture, {
-    headers: { 'Content-Type': 'text/html' }
-  })));
-  const api = await import('../api/collection.ts');
-  await api.getUserCollectionPage({ kind: 'movie', userId: 'someone-else', status: 'collect', start: 0, count: 2 });
-  expect(existsSync(cache)).toBe(true);
+  await readPublic();
+  expect(readFileSync(cache, 'utf8')).toBe('{malformed-cache');
 });
