@@ -1,7 +1,7 @@
-import { Command, Option } from 'commander';
+import type { Command } from 'commander';
 import {
   BOOK_CHART_CATEGORIES,
-  BOOK_LATEST_CATEGORIES,
+  BOOK_CHART_PAGE_LIMIT,
   getBookChart,
   getBookInfo,
   getBookInfoByIsbn,
@@ -10,13 +10,8 @@ import {
   searchBooks,
   type BookItem
 } from '../api/book.js';
-import { getOptionalSessionCookies } from '../auth/index.js';
-import { CliArgumentError, printWarnings, withErrorHandler } from '../utils/error.js';
-import {
-  parseNonNegativeInt,
-  parsePositiveInt,
-  parsePositiveIntAtMost
-} from '../utils/parsing.js';
+import { printWarnings, withErrorHandler } from '../utils/error.js';
+import { parsePositiveIntAtMost } from '../utils/parsing.js';
 import { withSpinner } from '../ui/spinner.js';
 import {
   compactNumber,
@@ -26,7 +21,7 @@ import {
   type TableColumn
 } from '../ui/output.js';
 import { bookIsbn, resolveSubject } from './resolve.js';
-import { registerSubjectCommands, registerTop250 } from './subject.js';
+import { registerSearch, registerSubjectCommands, registerTop250 } from './subject.js';
 
 function renderBookList(items: BookItem[], heading: string, offset = 0): void {
   console.log(`\n${heading}\n`);
@@ -58,81 +53,30 @@ export function registerBookCommands(program: Command): Command {
 
   registerTop250(book.command('hot', { hidden: true }), 'book', getBookTop250, renderBookList);
   registerTop250(book.command('top250'), 'book', getBookTop250, renderBookList);
-  book
-    .command('chart [category]')
-    .addHelpText('after', `\n分类：${Object.keys(BOOK_CHART_CATEGORIES).join('、')}`)
-    .description('热门图书榜')
-    .option('-n, --limit <n>', '返回数量（最多 20）', '20')
-    .option('--json', '以 JSON 输出')
-    .action(withErrorHandler((args) => ({
-      command: 'book chart',
-      target: `分类: ${String(args[0] || '全部')}`,
-      options: `分类：${Object.keys(BOOK_CHART_CATEGORIES).join('、')}`,
-      suggestion: '可尝试：douban book chart 小说'
-    }), async (category = '全部', opts) => {
-      const limit = parsePositiveIntAtMost(opts.limit, '--limit', 20, 20);
-      const items = await withSpinner(
-        `正在获取${category}热门图书...`,
-        () => getBookChart(category, limit),
-        !opts.json
-      );
+  const categories = `分类：${Object.keys(BOOK_CHART_CATEGORIES).join('、')}`;
+  const max = BOOK_CHART_PAGE_LIMIT;
+  for (const [command, label, icon, read, example] of [
+    [book.command('chart [category]'), '热门图书榜', '🔥', getBookChart, '小说'],
+    [book.command('new [category]').alias('latest'), '新书速递', '🆕', getLatestBooks, '科学新知']
+  ] as const) {
+    command.description(label)
+      .addHelpText('after', `\n${categories}`)
+      .option('-n, --limit <n>', `返回数量（最多 ${max}）`, String(max))
+      .option('--json', '以 JSON 输出')
+      .action(withErrorHandler(([category]) => ({
+        command: `book ${command.name()}`, target: `分类: ${category || '全部'}`, options: categories,
+        suggestion: `可尝试：douban book ${command.name()} ${example}`
+      }), async (category = '全部', opts) => {
+        const limit = parsePositiveIntAtMost(opts.limit, '--limit', max, max);
+        const items = await withSpinner(`正在获取${category}${label}...`, () => read(category, limit), !opts.json);
+        if (opts.json) console.log(JSON.stringify(items, null, 2));
+        else renderBookList(items, `${icon} ${label} · ${category}`);
+      }));
+  }
 
-      if (opts.json) console.log(JSON.stringify(items, null, 2));
-      else renderBookList(items, `🔥 热门图书榜 · ${category}`);
-    }));
-
-  book
-    .command('new [category]')
-    .addHelpText('after', `\n分类：${BOOK_LATEST_CATEGORIES.join('、')}`)
-    .alias('latest')
-    .description('新书速递')
-    .option('-n, --limit <n>', '返回数量（最多 20）', '20')
-    .option('--json', '以 JSON 输出')
-    .action(withErrorHandler((args) => ({
-      command: 'book new',
-      target: `分类: ${String(args[0] || '全部')}`,
-      options: `分类：${BOOK_LATEST_CATEGORIES.join('、')}`,
-      suggestion: '可尝试：douban book new 科学新知'
-    }), async (category = '全部', opts) => {
-      const limit = parsePositiveIntAtMost(opts.limit, '--limit', 20, 20);
-      const items = await withSpinner(
-        `正在获取${category}新书...`,
-        () => getLatestBooks(category, limit),
-        !opts.json
-      );
-
-      if (opts.json) console.log(JSON.stringify(items, null, 2));
-      else renderBookList(items, `🆕 新书速递 · ${category}`);
-    }));
-
-  book
-    .command('search <keyword>')
-    .description('搜索图书（书名、作者或 ISBN，已登录时复用本地登录态）')
-    .addOption(new Option('--meta', 'JSON 附查询范围和完整性').implies({ json: true }))
-    .option('-s, --start <n>', '起始偏移', '0')
-    .option('-n, --limit <n>', '返回数量', '20')
-    .option('--json', '以 JSON 输出')
-    .action(withErrorHandler((args) => ({
-      command: 'book search',
-      target: `关键词: ${String(args[0])}`,
-      suggestion: '可尝试：douban book search 三体 -n 20'
-    }), async (keyword, opts) => {
-      if (!keyword.trim()) throw new CliArgumentError('搜索关键词不能为空');
-      const start = parseNonNegativeInt(opts.start, '--start', 0);
-      const limit = parsePositiveInt(opts.limit, '--limit', 20);
-      const warnings: string[] = [];
-      const cookies = await getOptionalSessionCookies();
-      const page = {};
-      const items = await withSpinner(
-        `正在搜索书籍“${keyword}”...`,
-        () => searchBooks(keyword, start, limit, { cookies, warnings, page }),
-        !opts.json
-      );
-      printWarnings(warnings);
-
-      if (opts.json) console.log(JSON.stringify(opts.meta ? { items, start, limit, ...page, partial: warnings.length > 0, warnings } : items, null, 2));
-      else renderBookList(items, `🔍 搜索书籍 · ${keyword}`, start);
-    }));
+  const search = book.command('search <keyword>')
+    .description('搜索图书（书名、作者或 ISBN，已登录时复用本地登录态）');
+  registerSearch(search, 'book', searchBooks, renderBookList);
 
   book
     .command('info <query>')

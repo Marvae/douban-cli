@@ -12,7 +12,7 @@ import {
   ResponseSchemaError,
   type PartialRead
 } from './common.js';
-import { parseBookDetailHtml, parseBookMediaList, type ParsedBookDetail } from './book-parsers.js';
+import { parseBookDetailHtml, parseBookMediaList, type ParsedBookDetail, type ParsedBookListItem } from './book-parsers.js';
 import { searchSubjects, type SearchReadOptions } from './search.js';
 import {
   listSubjectCollection,
@@ -22,18 +22,7 @@ import {
   type SubjectRecommendation
 } from './subject.js';
 
-export interface BookItem {
-  id: string;
-  title: string;
-  rating: string;
-  rating_count: number;
-  meta: string;
-  url: string;
-  cover?: string;
-  rank?: number;
-  trend?: string;
-  tags?: string[];
-}
+export type BookItem = ParsedBookListItem;
 
 export interface BookSearchItem extends BookItem {
   year?: string;
@@ -104,8 +93,6 @@ export const BOOK_CHART_CATEGORIES = {
 
 type BookCategory = keyof typeof BOOK_CHART_CATEGORIES;
 
-export const BOOK_LATEST_CATEGORIES = Object.freeze(Object.keys(BOOK_CHART_CATEGORIES) as BookCategory[]);
-
 export const BOOK_CHART_PAGE_LIMIT = 20;
 
 function isBookCategory(value: string): value is BookCategory {
@@ -114,25 +101,13 @@ function isBookCategory(value: string): value is BookCategory {
 
 function normalizeList(value: unknown): string[] {
   const values = Array.isArray(value) ? value : typeof value === 'string' ? [value] : [];
-  const seen = new Set<string>();
-  const result: string[] = [];
-
+  const result = new Set<string>();
   for (const item of values) {
-    let raw = '';
-    if (typeof item === 'string' || typeof item === 'number') {
-      raw = String(item);
-    } else if (item && typeof item === 'object') {
-      const record = item as Record<string, unknown>;
-      raw = String(record.name || record.title || record.tag || '');
-    }
-
-    const text = cleanText(raw);
-    if (!text || seen.has(text)) continue;
-    seen.add(text);
-    result.push(text);
+    const raw = isRecord(item) ? item.name || item.title || item.tag : item;
+    const text = cleanText(typeof raw === 'number' ? String(raw) : raw);
+    if (text) result.add(text);
   }
-
-  return result;
+  return [...result];
 }
 
 function normalizeScalar(value: unknown): string {
@@ -151,47 +126,27 @@ export async function getBookTop250(start = 0, limit = 20, warnings?: string[]):
   return listSubjectCollection('book', 'book_top250', start, Math.min(limit, 250 - start), warnings);
 }
 
-/**
- * Get the current monthly popular book chart.
- */
-export async function getBookChart(category = '全部', limit = 20): Promise<BookItem[]> {
+async function readBookList(source: 'chart' | 'latest', category: string, limit: number): Promise<BookItem[]> {
   if (!Number.isInteger(limit) || limit <= 0) return [];
-  if (limit > BOOK_CHART_PAGE_LIMIT) {
-    throw new RangeError(`热门图书榜单最多返回 ${BOOK_CHART_PAGE_LIMIT} 条，当前请求 ${limit} 条`);
-  }
-  if (!isBookCategory(category)) {
-    throw new Error(`不支持的榜单分类：${category}`);
-  }
-  const subcat = BOOK_CHART_CATEGORIES[category];
+  const label = source === 'chart' ? '热门图书榜' : '新书速递';
+  if (limit > BOOK_CHART_PAGE_LIMIT) throw new RangeError(`${label}最多返回 ${BOOK_CHART_PAGE_LIMIT} 条，当前请求 ${limit} 条`);
+  if (!isBookCategory(category)) throw new Error(`不支持的${source === 'chart' ? '榜单' : '新书'}分类：${category}`);
 
-  const query = subcat ? `?subcat=${encodeURIComponent(subcat)}` : '';
-  const html = await fetchHtml(`${BOOK_BASE}/chart${query}`, { Referer: BOOK_BASE });
-  const items = parseBookMediaList(html);
-  if (items.length === 0) {
-    throw new ResponseSchemaError('热门图书榜页面未解析出预期条目', `${BOOK_BASE}/chart${query}`);
-  }
+  // The two pages share markup, but only /chart takes an English category key.
+  const subcat = source === 'chart' ? BOOK_CHART_CATEGORIES[category] : category;
+  const query = category === '全部' ? '' : `?subcat=${encodeURIComponent(subcat)}`;
+  const url = `${BOOK_BASE}/${source}${query}`;
+  const items = parseBookMediaList(await fetchHtml(url, { Referer: BOOK_BASE }));
+  if (!items.length) throw new ResponseSchemaError(`${label}页面未解析出预期条目`, url);
   return items.slice(0, limit);
 }
 
-/**
- * Get recently published books, optionally filtered by category.
- */
-export async function getLatestBooks(category = '全部', limit = 20): Promise<BookItem[]> {
-  if (!Number.isInteger(limit) || limit <= 0) return [];
-  if (limit > BOOK_CHART_PAGE_LIMIT) {
-    throw new RangeError(`新书速递最多返回 ${BOOK_CHART_PAGE_LIMIT} 条，当前请求 ${limit} 条`);
-  }
-  if (!isBookCategory(category)) {
-    throw new Error(`不支持的新书分类：${category}`);
-  }
+export function getBookChart(category = '全部', limit = BOOK_CHART_PAGE_LIMIT) {
+  return readBookList('chart', category, limit);
+}
 
-  const query = category === '全部' ? '' : `?subcat=${encodeURIComponent(category)}`;
-  const html = await fetchHtml(`${BOOK_BASE}/latest${query}`, { Referer: BOOK_BASE });
-  const items = parseBookMediaList(html);
-  if (items.length === 0) {
-    throw new ResponseSchemaError('新书速递页面未解析出预期条目', `${BOOK_BASE}/latest${query}`);
-  }
-  return items.slice(0, limit);
+export function getLatestBooks(category = '全部', limit = BOOK_CHART_PAGE_LIMIT) {
+  return readBookList('latest', category, limit);
 }
 
 /** Check the complete ISBN, including the check digit, before resolving a write target. */

@@ -1,5 +1,7 @@
 import { Option, type Command } from 'commander';
 import { getBookNotes } from '../api/book.js';
+import type { SearchReadOptions } from '../api/search.js';
+import { getOptionalSessionCookies } from '../auth/index.js';
 import {
   getSubjectComments, getSubjectRatingStats, getSubjectReviews,
   type SubjectKind, type SubjectPaginatedResult, type SubjectRatingStats
@@ -8,9 +10,39 @@ import { compactNumber, printListHeading, printPosts, printRatingBars, subjectLa
 import { truncateDisplay } from '../ui/text.js';
 import { withPagination } from '../ui/pagination.js';
 import { withSpinner } from '../ui/spinner.js';
-import { printWarnings, withErrorHandler } from '../utils/error.js';
-import { getPageRange, pageToOffset, parsePositiveInt, parsePositiveIntAtMost } from '../utils/parsing.js';
+import { CliArgumentError, printWarnings, withErrorHandler } from '../utils/error.js';
+import { getPageRange, pageToOffset, parseNonNegativeInt, parsePositiveInt, parsePositiveIntAtMost } from '../utils/parsing.js';
 import { resolveSubject } from './resolve.js';
+
+export function registerSearch<T>(
+  command: Command, kind: SubjectKind,
+  read: (query: string, start: number, limit: number, options: SearchReadOptions) => Promise<T[]>,
+  render: (items: T[], heading: string, start: number) => void
+): void {
+  const movie = kind === 'movie';
+  command.addOption(new Option('--meta', 'JSON 附查询范围和完整性').implies({ json: true }))
+    .option('-s, --start <n>', '起始偏移', '0')
+    .option('-n, --limit <n>', '返回数量', '20')
+    .option('--json', '以 JSON 输出')
+    .action(withErrorHandler(([keyword]) => ({
+      command: movie ? 'search' : 'book search', target: `关键词: ${keyword}`,
+      suggestion: movie ? '可尝试：douban search 沙丘' : '可尝试：douban book search 三体 -n 20'
+    }), async (keyword: string, opts) => {
+      if (!keyword.trim()) throw new CliArgumentError('搜索关键词不能为空');
+      const start = parseNonNegativeInt(opts.start, '--start', 0);
+      const limit = parsePositiveInt(opts.limit, '--limit', 20);
+      const warnings: string[] = [];
+      const cookies = await getOptionalSessionCookies();
+      const page = {};
+      const items = await withSpinner(`正在搜索“${keyword}”...`,
+        () => read(keyword, start, limit, { cookies, warnings, page }), !opts.json);
+      printWarnings(warnings);
+      if (opts.json) {
+        const result = opts.meta ? { items, start, limit, ...page, partial: warnings.length > 0, warnings } : items;
+        console.log(JSON.stringify(result, null, 2));
+      } else render(items, movie ? `🔍 搜索: ${keyword}` : `🔍 搜索书籍 · ${keyword}`, start);
+    }));
+}
 
 export function registerTop250<T>(
   command: Command, kind: SubjectKind,

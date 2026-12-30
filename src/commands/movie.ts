@@ -13,11 +13,7 @@ import { searchMovies } from '../api/search.js';
 import { getTrending, getWeeklyChart, TRENDING_LIMIT, WEEKLY_LIMIT, type WeeklyChart } from '../api/charts.js';
 import { getOptionalSessionCookies } from '../auth/index.js';
 import { CliArgumentError, printWarnings, withErrorHandler } from '../utils/error.js';
-import {
-  parseNonNegativeInt,
-  parsePositiveInt,
-  parsePositiveIntAtMost
-} from '../utils/parsing.js';
+import { parsePositiveInt, parsePositiveIntAtMost } from '../utils/parsing.js';
 import { withSpinner } from '../ui/spinner.js';
 import {
   compactNumber,
@@ -26,46 +22,34 @@ import {
   renderTable
 } from '../ui/output.js';
 import { resolveSubject } from './resolve.js';
-import { registerSubjectCommands, registerTop250 } from './subject.js';
+import { registerSearch, registerSubjectCommands, registerTop250 } from './subject.js';
 
 const TV_TAGS = ['热门', '美剧', '英剧', '日剧', '韩剧', '国产剧', '综艺', '最新'] as const;
 
-function normalizeDate(value: string | undefined): string {
-  if (!value) return '-';
-  const trimmed = value.trim();
-
-  const cnMatch = trimmed.match(/(\d{1,2})月(\d{1,2})日?/);
-  if (cnMatch) {
-    return `${cnMatch[1].padStart(2, '0')}-${cnMatch[2].padStart(2, '0')}`;
-  }
-
-  const dashMatch = trimmed.match(/\d{4}[-/.](\d{1,2})[-/.](\d{1,2})/);
-  if (dashMatch) {
-    return `${dashMatch[1].padStart(2, '0')}-${dashMatch[2].padStart(2, '0')}`;
-  }
-
-  return trimmed;
+function normalizeDate(value: string): string {
+  const match = value.match(/(\d{1,2})月(\d{1,2})日?/) ?? value.match(/\d{4}[-/.](\d{1,2})[-/.](\d{1,2})/);
+  return match ? `${match[1].padStart(2, '0')}-${match[2].padStart(2, '0')}` : value.trim() || '-';
 }
 
-function normalizeYear(value: string | undefined): string {
-  if (!value) return '-';
-  const match = value.match(/(19|20)\d{2}/);
-  return match ? match[0] : '-';
+function normalizeYear(value?: string): string {
+  return value?.match(/(19|20)\d{2}/)?.[0] ?? '-';
 }
 
-function formatTags(values: string[] | undefined): string {
-  if (!values || values.length === 0) return '-';
-  return values.join('/');
+function formatDetailList(values: string[]): string {
+  return values.join(' / ') || '-';
 }
 
-function formatRegion(values: string[] | undefined): string {
-  if (!values || values.length === 0) return '-';
-  return values.join('/');
-}
-
-function formatDetailList(values: string[] | undefined): string {
-  if (!values || values.length === 0) return '-';
-  return values.join(' / ');
+async function showHot(type: 'movie' | 'tv', tag: string, opts: { limit: string; json?: boolean }, heading: string) {
+  const limit = parsePositiveInt(opts.limit, '--limit', 20);
+  const items = await withSpinner(`正在获取热门${type === 'tv' ? '剧集' : '电影'}...`, () => getHot(type, tag, limit), !opts.json);
+  if (opts.json) return console.log(JSON.stringify(items, null, 2));
+  console.log(`\n${heading}\n`);
+  renderTable(items, [
+    { header: '#', value: (_, i) => String(i + 1), minWidth: 2 },
+    { header: '片名', value: item => item.title, minWidth: 18 },
+    { header: '评分', value: item => item.rating },
+    idColumn()
+  ]);
 }
 
 export function registerMovieCommands(program: Command): void {
@@ -81,27 +65,7 @@ export function registerMovieCommands(program: Command): void {
       command: 'hot',
       options: `标签：${TV_TAGS.join('、')}`,
       suggestion: '可尝试：douban hot -t 热门'
-    }, async (opts) => {
-      const limit = parsePositiveInt(opts.limit, '--limit', 20);
-      const type = opts.tv ? 'tv' : 'movie';
-      const items = await withSpinner(
-        `正在获取热门${opts.tv ? '剧集' : '电影'}...`,
-        () => getHot(type, opts.tag, limit),
-        !opts.json
-      );
-
-      if (opts.json) {
-        console.log(JSON.stringify(items, null, 2));
-      } else {
-        console.log(`\n🔥 热门${opts.tv ? '剧集' : '电影'} (${opts.tag})\n`);
-        renderTable(items, [
-          { header: '#', value: (_, i) => String(i + 1), minWidth: 2 },
-          { header: '片名', value: (item) => item.title, minWidth: 18 },
-          { header: '评分', value: (item) => item.rating },
-          idColumn()
-        ]);
-      }
-    }));
+    }, opts => showHot(opts.tv ? 'tv' : 'movie', opts.tag, opts, `🔥 热门${opts.tv ? '剧集' : '电影'} (${opts.tag})`)));
 
   program
     .command('trending')
@@ -153,24 +117,7 @@ export function registerMovieCommands(program: Command): void {
       if (!TV_TAGS.includes(tag as (typeof TV_TAGS)[number])) {
         throw new CliArgumentError('不支持这个标签');
       }
-      const limit = parsePositiveInt(opts.limit, '--limit', 20);
-      const items = await withSpinner(
-        `正在获取${tag}剧集...`,
-        () => getHot('tv', tag, limit),
-        !opts.json
-      );
-
-      if (opts.json) {
-        console.log(JSON.stringify(items, null, 2));
-      } else {
-        console.log(`\n📺 ${tag}\n`);
-        renderTable(items, [
-          { header: '#', value: (_, i) => String(i + 1), minWidth: 2 },
-          { header: '片名', value: (item) => item.title, minWidth: 18 },
-          { header: '评分', value: (item) => item.rating },
-          idColumn()
-        ]);
-      }
+      return showHot('tv', tag, opts, `📺 ${tag}`);
     }));
 
   program
@@ -206,7 +153,7 @@ export function registerMovieCommands(program: Command): void {
           { header: '#', value: (_, i) => String(i + 1), minWidth: 2 },
           { header: '片名', value: (item) => item.title, minWidth: 18 },
           { header: '年份', value: (item) => normalizeYear(item.release_date) },
-          { header: '类型', value: (item) => formatTags(item.types), minWidth: 14 },
+          { header: '类型', value: (item) => item.types.join('/') || '-', minWidth: 14 },
           { header: '评分', value: (item) => item.rating },
           { header: '评价', value: (item) => compactNumber(item.rating_count) },
           idColumn()
@@ -282,8 +229,8 @@ export function registerMovieCommands(program: Command): void {
           { header: '#', value: (_, i) => String(i + 1), minWidth: 2 },
           { header: '片名', value: (item) => item.title, minWidth: 18 },
           { header: '日期', value: (item) => normalizeDate(item.release_date) },
-          { header: '类型', value: (item) => formatTags(item.types), minWidth: 16 },
-          { header: '地区', value: (item) => formatRegion(item.regions), minWidth: 10 },
+          { header: '类型', value: (item) => item.types.join('/') || '-', minWidth: 16 },
+          { header: '地区', value: (item) => item.regions.join('/') || '-', minWidth: 10 },
           { header: '想看', value: (item) => compactNumber(item.wish_count) },
           idColumn()
         ]);
@@ -326,51 +273,20 @@ export function registerMovieCommands(program: Command): void {
       ]);
     }));
 
-  program
-    .command('search <keyword>')
-    .helpGroup('电影:')
-    .description('搜索电影和剧集（关键词不能为空，已登录时复用本地登录态）')
-    .addOption(new Option('--meta', 'JSON 附查询范围和完整性').implies({ json: true }))
-    .option('-s, --start <n>', '起始偏移', '0')
-    .option('-n, --limit <n>', '返回数量', '20')
-    .option('--json', '以 JSON 输出')
-    .action(withErrorHandler((args) => ({
-      command: 'search',
-      target: `关键词: ${String(args[0] || '未指定')}`,
-      suggestion: '可尝试：douban search 沙丘'
-    }), async (keyword, opts) => {
-      if (!keyword.trim()) throw new CliArgumentError('搜索关键词不能为空');
-      const start = parseNonNegativeInt(opts.start, '--start', 0);
-      const limit = parsePositiveInt(opts.limit, '--limit', 20);
-      const warnings: string[] = [];
-      const cookies = await getOptionalSessionCookies();
-      const page = {};
-      const items = await withSpinner(
-        `正在搜索“${keyword}”...`,
-        () => searchMovies(keyword, start, limit, { cookies, warnings, page }),
-        !opts.json
-      );
-      printWarnings(warnings);
-
-      if (opts.json) {
-        console.log(JSON.stringify(opts.meta ? { items, start, limit, ...page, partial: warnings.length > 0, warnings } : items, null, 2));
-      } else {
-        console.log(`\n🔍 搜索: ${keyword}\n`);
-        if (items.length === 0) {
-          console.log('未找到相关结果。');
-          return;
-        }
-
-        renderTable(items, [
-          { header: '#', value: (_, i) => String(i + 1), minWidth: 2 },
-          { header: '片名', value: (item) => item.title, minWidth: 18 },
-          { header: '类型', value: (item) => (item.type === 'tv' ? '剧集' : item.type === 'movie' ? '电影' : '-') },
-          { header: '年份', value: (item) => normalizeYear(item.year) },
-          { header: '评分', value: (item) => (item.rating && item.rating !== '-' ? item.rating : '-') },
-          idColumn()
-        ]);
-      }
-    }));
+  const search = program.command('search <keyword>').helpGroup('电影:')
+    .description('搜索电影和剧集（关键词不能为空，已登录时复用本地登录态）');
+  registerSearch(search, 'movie', searchMovies, (items, heading) => {
+    console.log(`\n${heading}\n`);
+    if (!items.length) return console.log('未找到相关结果。');
+    renderTable(items, [
+      { header: '#', value: (_, i) => String(i + 1), minWidth: 2 },
+      { header: '片名', value: item => item.title, minWidth: 18 },
+      { header: '类型', value: item => item.type === 'tv' ? '剧集' : '电影' },
+      { header: '年份', value: item => normalizeYear(item.year) },
+      { header: '评分', value: item => item.rating },
+      idColumn()
+    ]);
+  });
 
   program
     .command('movie <id-or-title>')
@@ -450,7 +366,7 @@ export function registerMovieCommands(program: Command): void {
         console.log(`短评: ${detail.comment_count.toLocaleString()}`);
         console.log(`影评: ${detail.review_count.toLocaleString()}`);
         console.log(`别名: ${formatDetailList(detail.aka)}`);
-        console.log(`导演: ${detail.directors.length > 0 ? detail.directors.join(' / ') : '-'}`);
+        console.log(`导演: ${formatDetailList(detail.directors)}`);
         const actors = detail.actors.slice(0, 8).join(' / ');
         console.log(`演员: ${actors || '-'}${detail.actors.length > 8 ? ` 等 ${detail.actors.length} 人` : ''}`);
         console.log(`\n简介:\n${detail.summary || '-'}`);
