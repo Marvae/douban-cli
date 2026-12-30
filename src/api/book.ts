@@ -4,9 +4,13 @@ import {
   fetchHtml,
   fetchHtmlPage,
   fetchJson,
+  HttpRequestError,
   isRecord,
   normalizeTitle,
-  ResponseSchemaError
+  partialRead,
+  readWarning,
+  ResponseSchemaError,
+  type PartialRead
 } from './common.js';
 import { parseBookDetailHtml, parseBookMediaList, type ParsedBookDetail } from './book-parsers.js';
 import { searchSubjects, type SearchReadOptions } from './search.js';
@@ -17,7 +21,6 @@ import {
   type SubjectPaginatedResult,
   type SubjectRecommendation
 } from './subject.js';
-import { debug } from '../utils/debug.js';
 
 export interface BookItem {
   id: string;
@@ -42,7 +45,7 @@ export interface BookSeries {
   total?: number;
 }
 
-export interface BookDetail {
+export interface BookDetail extends PartialRead {
   id: string;
   title: string;
   original_title: string;
@@ -257,10 +260,7 @@ async function fetchBookHtmlDetail(bookId: string): Promise<ParsedBookDetail> {
   return parseBookDetailHtml(html);
 }
 
-async function getBookTags(id: string): Promise<string[]> {
-  const bookId = id.trim();
-  if (!/^\d+$/.test(bookId)) throw new Error('书籍 ID 必须是纯数字');
-
+async function getBookTags(bookId: string): Promise<string[]> {
   const url = `https://m.douban.com/rexxar/api/v2/book/${bookId}/tags`;
   const data = await fetchJson<unknown>(
     url,
@@ -293,18 +293,24 @@ export async function getBookInfo(id: string): Promise<BookDetail> {
   const html = htmlResult.status === 'fulfilled' ? htmlResult.value : undefined;
   const remoteTags = tagsResult.status === 'fulfilled' ? tagsResult.value : [];
 
-  if (mobileResult.status === 'rejected') {
-    debug('book', `移动端详情失败: ${mobileResult.reason instanceof Error ? mobileResult.reason.message : String(mobileResult.reason)}`);
+  const blocked = [mobileResult, htmlResult, tagsResult].find(result => result.status === 'rejected'
+    && result.reason instanceof HttpRequestError && (result.reason.status === 429 || result.reason.code === 'CHALLENGE'));
+  const warnings: string[] = [];
+  const mobileTitle = normalizeTitle(mobile?.title);
+  const title = mobileTitle || html?.title;
+  if (!title) {
+    if (blocked?.status === 'rejected') throw blocked.reason;
+    if (mobileResult.status === 'rejected') throw mobileResult.reason;
+    if (htmlResult.status === 'rejected') throw htmlResult.reason;
+    throw new ResponseSchemaError('图书详情未返回书名', url);
   }
-  if (htmlResult.status === 'rejected') {
-    debug('book', `PC 详情失败: ${htmlResult.reason instanceof Error ? htmlResult.reason.message : String(htmlResult.reason)}`);
-  }
-  if (tagsResult.status === 'rejected') {
-    debug('book', `标签接口失败: ${tagsResult.reason instanceof Error ? tagsResult.reason.message : String(tagsResult.reason)}`);
-  }
-
-  const title = normalizeTitle(mobile?.title || html?.title || '');
-  if (!title) throw new Error(`解析书籍详情失败，ID=${bookId}`);
+  if (mobileResult.status === 'rejected') warnings.push(readWarning('移动端详情读取失败', mobileResult.reason));
+  else if (!mobileTitle) warnings.push('移动端详情未返回书名');
+  if (htmlResult.status === 'rejected') warnings.push(readWarning('图书网页读取失败', htmlResult.reason));
+  else if (!html?.title) warnings.push('图书网页未返回书名');
+  if (tagsResult.status === 'rejected') warnings.push(readWarning('图书标签读取失败', tagsResult.reason));
+  const recommendations = blocked ? html?.recommendations ?? []
+    : await resolveRecommendations('book', bookId, html?.recommendations, { warnings });
 
   const mobileAuthor = normalizeList(mobile?.author);
   const mobileTranslator = normalizeList(mobile?.translator);
@@ -351,7 +357,8 @@ export async function getBookInfo(id: string): Promise<BookDetail> {
     series: mobileSeries || (html?.series ? { ...html.series } : null),
     has_ebook: mobile?.has_ebook === true,
     url: cleanText(mobile?.url || '') || url,
-    recommendations: await resolveRecommendations('book', bookId, html?.recommendations)
+    recommendations,
+    ...partialRead(warnings)
   };
 }
 

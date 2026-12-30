@@ -191,6 +191,7 @@ export function registerBookCommands(program: Command): Command {
         () => getBookInfo(id),
         !opts.json
       );
+      if (detail.warnings) printWarnings(detail.warnings);
 
       if (opts.json) {
         console.log(JSON.stringify(detail, null, 2));

@@ -27,6 +27,24 @@ function sessionHeaders(cookies: string | undefined): Record<string, string> {
   return header ? { Cookie: header } : {};
 }
 
+export interface PartialRead {
+  partial?: true;
+  warnings?: string[];
+}
+
+/** Keep successful JSON shapes stable; only annotate a degraded result. */
+export function partialRead(warnings: string[]): PartialRead {
+  return warnings.length ? { partial: true, warnings } : {};
+}
+
+export function readWarning(source: string, error: unknown): string {
+  if (error instanceof HttpRequestError) {
+    if (error.code === 'CHALLENGE') return `${source}：豆瓣要求安全验证，请稍后再试`;
+    if (error.status === 429) return `${source}：豆瓣暂时限制了请求，请稍后再试`;
+  }
+  return `${source}：${error instanceof Error ? error.message : String(error)}`;
+}
+
 export const STALE_SESSION_WARNING = '本地登录已失效，已改用匿名请求；运行 douban login 重新登录';
 
 /**

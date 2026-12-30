@@ -62,7 +62,7 @@ describe('discovery', () => {
     await expect(resolveRecommendations('movie', '1292052', [])).resolves.toEqual([
       { id: '1292720', title: '阿甘正传', rating: '9.5', url: 'https://movie.douban.com/subject/1292720/' }
     ]);
-    await expect(resolveRecommendations('movie', '1292052', [], true)).resolves.toMatchObject([
+    await expect(resolveRecommendations('movie', '1292052', [], { media: true })).resolves.toMatchObject([
       { id: '1292720', cover: 'https://img3.doubanio.com/cover.jpg', meta: '1994 / 美国' }
     ]);
     fetchMock.mockResolvedValueOnce(Response.json({ msg: 'unexpected' }));
@@ -223,7 +223,8 @@ describe('discovery', () => {
 
     await expect(getMovieDetail('35861007')).resolves.toMatchObject({
       rating: '-', rating_note: '暂无评分', pubdate: ['2026-10-20(中国大陆)'],
-      vendors: [{ name: '腾讯视频', payment: 'VIP免费观看' }], vendor_note: '独播'
+      vendors: [{ name: '腾讯视频', payment: 'VIP免费观看' }], vendor_note: '独播',
+      partial: true, warnings: [expect.stringContaining('相似推荐')]
     });
   });
 });

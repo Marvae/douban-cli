@@ -115,6 +115,17 @@ describe('book API orchestration', () => {
     });
   });
 
+  it('does not request more data after a rate limit when a detail source succeeded', async () => {
+    const fetchMock = vi.fn<typeof fetch>(async input => {
+      if (String(input).endsWith('/tags')) return Response.json({ tags: [] });
+      if (String(input).includes('/subject/')) return new Response('busy', { status: 429, headers: { 'Retry-After': '120' } });
+      return Response.json({ title: '三体' });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    await expect(getBookInfo('2567698')).resolves.toMatchObject({ title: '三体', partial: true });
+    expect(fetchMock.mock.calls.some(([url]) => String(url).includes('/recommendations'))).toBe(false);
+  });
+
   it('falls back to HTML when the mobile detail endpoint fails', async () => {
     const fetchMock = vi.fn(async (input: string | URL | Request) => {
       const url = String(input);
@@ -136,6 +147,8 @@ describe('book API orchestration', () => {
 
     expect(detail).toMatchObject({
       title: 'HTML 书籍',
+      partial: true,
+      warnings: expect.arrayContaining([expect.stringContaining('移动端详情')]),
       rating: '8.8',
       author: '网页作者',
       publisher: '网页出版社',

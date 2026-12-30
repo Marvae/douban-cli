@@ -6,7 +6,10 @@ import {
   HttpRequestError,
   isRecord,
   normalizeTitle,
+  partialRead,
+  readWarning,
   ResponseSchemaError,
+  type PartialRead,
   type SessionReadOptions
 } from './common.js';
 import {
@@ -15,7 +18,6 @@ import {
   subjectCover,
   type SubjectRecommendation
 } from './subject.js';
-import { debug } from '../utils/debug.js';
 
 interface Subject {
   id: string;
@@ -45,7 +47,7 @@ export interface MovieVendor {
   payment: string;
 }
 
-export interface MovieDetail {
+export interface MovieDetail extends PartialRead {
   id: string;
   title: string;
   year: string;
@@ -200,9 +202,10 @@ export async function getMovieDetail(id: string, { media = false } = {}): Promis
 
   const url = `${MOBILE_API}/movie/${movieId}`;
   const headers = { Referer: `https://m.douban.com/movie/subject/${movieId}/` };
+  const warnings: string[] = [];
   const [data, recommendations] = await Promise.all([
     fetchJson<MobileMovieResponse>(url, headers),
-    resolveRecommendations('movie', movieId, [], media)
+    resolveRecommendations('movie', movieId, [], { media, warnings })
   ]);
   const title = normalizeTitle(data?.title ?? '');
   if (!title) throw new ResponseSchemaError('电影详情接口未返回标题', url);
@@ -251,10 +254,10 @@ export async function getMovieDetail(id: string, { media = false } = {}): Promis
       detail.episodes_count = positiveInt(tv.episodes_count);
       detail.episodes_info = cleanText(tv.episodes_info ?? '') || detail.episodes_info;
     } catch (error) {
-      debug('movie', `剧集接口失败: ${error instanceof Error ? error.message : String(error)}`);
+      warnings.push(readWarning('集数读取失败', error));
     }
   }
-  return detail;
+  return { ...detail, ...partialRead(warnings) };
 }
 
 /** One episode of a series. Douban's episode data is edited by users and often incomplete. */
@@ -333,12 +336,9 @@ export async function getEpisode(id: string, number: number, options: SessionRea
       const html = await fetchHtml(pageUrl, { Cookie: options.cookies, Referer: `${BASE}/subject/${seriesId}/` });
       originalTitle = parseEpisodeOriginalTitle(html, pageUrl);
     } catch (error) {
-      const reason = error instanceof HttpRequestError && error.code === 'AUTH_REQUIRED'
-        ? '本地登录已失效，运行 douban login 重新登录'
-        : error instanceof HttpRequestError && error.code === 'CHALLENGE'
-          ? '豆瓣要求安全验证，请稍后再试'
-          : error instanceof Error ? error.message : String(error);
-      warnings.push(`未能读取本集原名：${reason}`);
+      warnings.push(error instanceof HttpRequestError && error.code === 'AUTH_REQUIRED'
+        ? '未能读取本集原名：本地登录已失效，运行 douban login 重新登录'
+        : readWarning('未能读取本集原名', error));
     }
   }
 

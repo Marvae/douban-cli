@@ -1,5 +1,4 @@
-import { cleanText, fetchJson, isRecord, normalizeTitle, ResponseSchemaError } from './common.js';
-import { debug } from '../utils/debug.js';
+import { cleanText, fetchJson, isRecord, normalizeTitle, readWarning, ResponseSchemaError, type PartialRead } from './common.js';
 
 export type SubjectKind = 'movie' | 'book';
 
@@ -116,28 +115,30 @@ export async function resolveRecommendations(
   kind: SubjectKind,
   subjectId: string,
   fromPage: SubjectRecommendation[] | undefined,
-  includeMedia = false
+  { media = false, warnings }: { media?: boolean; warnings?: string[] } = {}
 ): Promise<SubjectRecommendation[]> {
   if (fromPage && fromPage.length > 0) return fromPage;
   const url = `https://m.douban.com/rexxar/api/v2/${kind}/${subjectId}/recommendations?count=10`;
   try {
     const data = await fetchJson<unknown>(url, { Referer: mobileReferer(kind, subjectId) });
     if (!Array.isArray(data)) throw new ResponseSchemaError('推荐接口返回格式异常', url);
-    return data.filter(isRecord).flatMap((item): SubjectRecommendation[] => {
+    const cards = data.filter(isRecord).flatMap((item): SubjectRecommendation[] => {
       const id = String(item.id ?? '');
       const title = typeof item.title === 'string' ? normalizeTitle(item.title) : '';
       if (!/^\d+$/.test(id) || !title) return [];
       const value = isRecord(item.rating) ? item.rating.value : undefined;
       const rating = typeof value === 'number' && value > 0 ? value.toFixed(1) : '-';
       const card: SubjectRecommendation = { id, title, rating, url: `https://${kind}.douban.com/subject/${id}/` };
-      if (includeMedia) {
+      if (media) {
         card.cover = subjectCover(item);
         if (typeof item.card_subtitle === 'string') card.meta = cleanText(item.card_subtitle);
       }
       return [card];
     });
+    if (cards.length < data.length) warnings?.push(`有 ${data.length - cards.length} 条相似推荐无法解析`);
+    return cards;
   } catch (error) {
-    debug('subject', `推荐接口失败: ${error instanceof Error ? error.message : String(error)}`);
+    warnings?.push(readWarning('相似推荐读取失败', error));
     return [];
   }
 }
@@ -180,14 +181,12 @@ export interface SubjectCommentItem extends SubjectReviewItem {
   avatar: string;
 }
 
-export interface SubjectPaginatedResult<T> {
+export interface SubjectPaginatedResult<T> extends PartialRead {
   items: T[];
   total: number;
-  partial?: true;
-  warnings?: string[];
 }
 
-export interface SubjectRatingStats {
+export interface SubjectRatingStats extends PartialRead {
   value: number;
   count: number;
   stars: number[];
@@ -195,9 +194,7 @@ export interface SubjectRatingStats {
   done_count: number;
   doing_count: number;
   type_ranks: Array<{ type: string; rank: number }>;
-  partial?: true;
   missing?: 'rating' | 'distribution';
-  warnings?: string[];
 }
 
 function normalizeSubjectId(value: string, kind: SubjectKind): string {
@@ -333,11 +330,11 @@ export async function getSubjectRatingStats(
   // missing data from a real zero for both human and JSON consumers.
   return {
     ...(score.status === 'fulfilled' ? score.value : {
-      value: 0, count: 0, partial: true, missing: 'rating', warnings: ['总评分和评价人数读取失败']
+      value: 0, count: 0, partial: true, missing: 'rating', warnings: [readWarning('总评分和评价人数读取失败', score.reason)]
     }),
     ...(distribution.status === 'fulfilled' ? distribution.value : {
       stars: [0, 0, 0, 0, 0], wish_count: 0, done_count: 0, doing_count: 0, type_ranks: [],
-      partial: true, missing: 'distribution', warnings: ['评分分布和收藏统计读取失败']
+      partial: true, missing: 'distribution', warnings: [readWarning('评分分布和收藏统计读取失败', distribution.reason)]
     })
   };
 }

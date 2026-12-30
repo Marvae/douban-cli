@@ -36,7 +36,7 @@ printf '%s\n' '[{"title":"沙丘","year":2021,"type":"movie"}]' | douban resolve
 
 ## 读取和翻页
 
-`--json` 的结果在 stdout，整条命令失败时读 stderr 的 `error.code`。留意 stderr 的 `⚠️` 和结果中的 `partial`、`warnings`。
+`--json` 的结果在 stdout，整条命令失败时读 stderr 的 `error.code`。详情、评分等只有部分来源可用时会保留已取得的数据，检查 `partial`、`warnings` 和 stderr 的 `⚠️`，不要把缺失当作空结果。
 
 - `now`、`top250`、`search` 等返回数组。`weekly`、`trending`、短评、长评和笔记的列表在 `items`。评论或笔记只有部分可读时会标记 `partial`，整页无法解析则报错。
 - `rating` 的 `missing` 为 `rating` 或 `distribution` 时，分别忽略总分与人数，或星级分布与收藏统计。缺失部分的 `0` 是兼容旧版的占位值。
