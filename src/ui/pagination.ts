@@ -24,6 +24,29 @@ interface PaginationOptions<T> {
   writeMessage?: (message: string) => void;
 }
 
+function question(rl: ReadlineLike, prompt: string) {
+  return new Promise<string>(resolve => {
+    const onClose = () => resolve('q');
+    rl.once('close', onClose);
+    rl.question(prompt, answer => {
+      rl.removeListener('close', onClose);
+      resolve(answer.trim().toLowerCase());
+    });
+  });
+}
+
+/** Return the requested page, or a message to display without reprinting the table. */
+function navigate(answer: string, page: number, hasMore: boolean, max?: number): number | string {
+  if (!answer || answer === 'n') return hasMore ? page + 1 : '已到最后一页';
+  if (answer === 'p') return page > 1 ? page - 1 : '已经是第一页';
+  const jump = answer.match(/^g\s+(\d+)$/);
+  if (!jump) return '无效操作。请使用回车/n、p、g <页码> 或 q。';
+  const target = Number(jump[1]);
+  if (!Number.isSafeInteger(target) || target < 1) return '页码必须是安全范围内的正整数';
+  if (max !== undefined && target > max) return `页码超出范围，共 ${max} 页`;
+  return target;
+}
+
 export async function withPagination<T>({
   fetchPage,
   renderPage,
@@ -34,118 +57,38 @@ export async function withPagination<T>({
   createReadline,
   writeMessage = console.log
 }: PaginationOptions<T>): Promise<void> {
-  // Non-interactive mode renders exactly one page and says how to get the next.
-  if (!interactive) {
-    const { items, total, hasMore, interrupted } = await fetchPage(startPage);
-    renderPage(items, startPage, total, hasMore);
-    if (interrupted) return;
-    writeMessage(hasMore ? `\n还有更多，加 --page ${startPage + 1} 查看下一页` : '\n已到最后一页');
-    return;
+  let rl: ReadlineLike | undefined;
+  if (interactive) {
+    rl = createReadline?.() ?? (await import('node:readline')).createInterface({ input: process.stdin, output: process.stdout });
   }
-
-  const rl = createReadline
-    ? createReadline()
-    : (await import('node:readline')).createInterface({ input: process.stdin, output: process.stdout });
-  const question = (q: string) => new Promise<string>((resolve, reject) => {
-    const onClose = () => reject(new Error('readline closed'));
-    rl.once('close', onClose);
-    rl.question(q, (answer) => {
-      rl.removeListener('close', onClose);
-      resolve(answer);
-    });
-  });
-
-  let page = startPage;
   const cache = new Map<number, PaginationPage<T>>();
-
-  const loadPage = async (targetPage: number): Promise<PaginationPage<T>> => {
-    const cached = cache.get(targetPage);
-    if (cached) return cached;
-
-    const result = await fetchPage(targetPage);
-    cache.set(targetPage, result);
-    return result;
-  };
-
-  const render = async (): Promise<PaginationPage<T>> => {
-    const result = await loadPage(page);
-    renderPage(result.items, page, result.total, result.hasMore);
-    if (!result.hasMore && !result.interrupted) writeMessage('\n已到最后一页');
-    return result;
-  };
-
-  const buildPrompt = (current: PaginationPage<T>): string => {
-    const totalPages = current.total === undefined || pageSize === undefined
-      ? undefined
-      : Math.max(1, Math.ceil(current.total / pageSize));
-    const pageLabel = totalPages === undefined ? `第 ${page} 页` : `第 ${page}/${totalPages} 页`;
-    return `[${pageLabel}] ${prompt}`;
-  };
-
+  let page = startPage;
   try {
-    let current = await render();
-    if (!current.hasMore && page === 1) {
-      return;
-    }
-
-    let running = true;
-    while (running && !current.interrupted) {
-      let answer: string;
-      try {
-        answer = (await question(buildPrompt(current))).trim().toLowerCase();
-      } catch {
-        // Piped input can close while readline is waiting.
-        break;
+    for (;;) {
+      const current = cache.get(page) ?? await fetchPage(page);
+      cache.set(page, current);
+      const { items, total, hasMore, interrupted } = current;
+      renderPage(items, page, total, hasMore);
+      if (interrupted) return;
+      if (!hasMore) writeMessage('\n已到最后一页');
+      if (!rl) {
+        if (hasMore) writeMessage(`\n还有更多，加 --page ${page + 1} 查看下一页`);
+        return;
       }
+      if (!hasMore && page === 1) return;
 
-      if (answer === 'q') {
-        running = false;
-        continue;
-      }
-
-      if (answer === '' || answer === 'n') {
-        if (!current.hasMore) {
-          writeMessage('已到最后一页');
-          continue;
-        }
-        page += 1;
-        current = await render();
-        continue;
-      }
-
-      if (answer === 'p') {
-        if (page === 1) {
-          writeMessage('已经是第一页');
-          continue;
-        }
-        page -= 1;
-        current = await render();
-        continue;
-      }
-
-      const jump = answer.match(/^g\s+(\d+)$/);
-      if (jump) {
-        const targetPage = Number.parseInt(jump[1], 10);
-        if (!Number.isSafeInteger(targetPage) || targetPage < 1) {
-          writeMessage('页码必须是安全范围内的正整数');
-          continue;
-        }
-
-        const maxPage = current.total === undefined || pageSize === undefined
-          ? undefined
-          : Math.max(1, Math.ceil(current.total / pageSize));
-        if (maxPage !== undefined && targetPage > maxPage) {
-          writeMessage(`页码超出范围，共 ${maxPage} 页`);
-          continue;
-        }
-        page = targetPage;
-        current = await render();
-        continue;
-      }
-
-      writeMessage('无效操作。请使用回车/n、p、g <页码> 或 q。');
+      const max = total === undefined || pageSize === undefined ? undefined : Math.max(1, Math.ceil(total / pageSize));
+      const label = max === undefined ? `第 ${page} 页` : `第 ${page}/${max} 页`;
+      let next: number | string;
+      do {
+        const answer = await question(rl, `[${label}] ${prompt}`).catch(() => 'q');
+        if (answer === 'q') return;
+        next = navigate(answer, page, hasMore, max);
+        if (typeof next === 'string') writeMessage(next);
+      } while (typeof next === 'string');
+      page = next;
     }
   } finally {
-    rl.close();
+    rl?.close();
   }
 }
