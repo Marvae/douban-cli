@@ -1,24 +1,7 @@
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
-import { fileURLToPath } from 'node:url';
-import { tmpdir } from 'node:os';
-import { randomUUID } from 'node:crypto';
-import { dirname, resolve } from 'node:path';
+import { runCli } from './run-cli.mjs';
 
-const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
-const cli = resolve(root, 'dist/index.js');
-// Even the welcome screen can read the saved account or migrate a legacy file.
-const home = resolve(tmpdir(), `douban-smoke-${randomUUID()}`);
-
-function run(...args) {
-  const result = spawnSync(process.execPath, [cli, ...args], {
-    cwd: root,
-    env: { ...process.env, HOME: home, USERPROFILE: home, DOUBAN_CLI_HOME: home },
-    encoding: 'utf8'
-  });
-  assert.equal(result.error, undefined);
-  return result;
-}
+const run = (...args) => runCli(args);
 
 const welcome = run();
 assert.equal(welcome.status, 0);
@@ -174,4 +157,21 @@ const unknownPayload = JSON.parse(unknownCommandJson.stderr);
 assert.equal(unknownPayload.ok, false);
 assert.equal(unknownPayload.error.code, 'UNKNOWN_COMMAND');
 
-console.log('CLI smoke tests passed');
+// Exercise a real Agent path through the compiled CLI. The fixture permits one
+// request, so resolving the same title twice must reuse the search results.
+const batch = runCli(['resolve', '--file', '-', '--json', '--delay', '0'], {
+  input: JSON.stringify(['沙丘', { title: '沙丘', year: 2021 }])
+});
+assert.equal(batch.status, 0, batch.stderr);
+assert.equal(batch.stderr, '');
+const { items } = JSON.parse(batch.stdout);
+assert.deepEqual(items.map(row => [row.status, row.id]), [['ambiguous', undefined], ['matched', '2']]);
+
+const pipedEdit = runCli(['edit', '--file', '-', '--json'], {
+  input: '[{"id":"123","status":"watched"}]'
+});
+assert.equal(pipedEdit.status, 1);
+assert.equal(pipedEdit.stdout, '');
+assert.equal(JSON.parse(pipedEdit.stderr).error.code, 'INVALID_ARGUMENT');
+
+console.log('CLI smoke tests passed (offline)');

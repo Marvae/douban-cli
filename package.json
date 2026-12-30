@@ -18,6 +18,7 @@
     "lint": "eslint src scripts eslint.config.js",
     "test": "vitest run",
     "test:cli": "node scripts/smoke-cli.mjs",
+    "test:live": "npm run build && node scripts/live-cli.mjs",
     "test:runtime": "npm test && npm run build && npm run test:cli",
     "verify": "npm run lint && npm run typecheck:test && npm run test:runtime",
     "prepack": "npm run verify"
