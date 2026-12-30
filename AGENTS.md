@@ -13,7 +13,13 @@ Node.js 22.13+, TypeScript ESM, Commander. Edit `src/`, not the generated `dist/
 
 - Share logic when callers have the same contract, not just similar code. Keep movie and book differences explicit. Prefer removing a redundant conversion or branch over adding a wrapper.
 - Verify every change. Keep a regression test only for a likely or costly failure that existing tests would miss. Test shared behavior once. Use one-off checks for routine mappings, wording and layout.
-- Mock network and browser access. For a live check, choose one anonymous group with `npm run test:live -- --help`. Never test real writes. Keep personal data, credentials and local reports out of the repository.
+- Keep personal data, credentials and local reports out of the repository.
 - Write code comments in English and CLI text in Chinese. Update `--help` and `docs/` for behavior changes, and `skills/douban-cli/SKILL.md` when command discovery or permissions change.
+
+## Testing
+
+Mock network and browser access. Live checks are anonymous and read-only: list groups with `npm run test:live -- --help` and run just one. Never use real writes to test the CLI.
+
+For the separate user-facing account workflow, see [Agent usage](docs/scripting.md#在对话中确认标记) and the [Skill](skills/douban-cli/SKILL.md).
 
 Before committing: `npm run verify` and `git diff --check`. For packaging or Skill changes, also run `npm pack --dry-run --ignore-scripts` and review the file list.

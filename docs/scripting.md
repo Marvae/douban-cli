@@ -52,6 +52,14 @@ printf '%s\n' '[{"title":"沙丘","year":2021,"type":"movie"}]' | douban resolve
 - `export --format json` 指定文件格式；`export -o movies.csv --json` 在 stdout 返回实际写入的 `path`、`count`、`partial` 和 `warnings`，文件仍为 CSV。退出码 `2` 时读取返回的 `path`，不要把旧备份当成新结果。
 - `sync -o my-movies.json --json` 返回 `path`、`count`、`reused` 和 `partial`。成功时 `changes` 按作品 ID 计算 `added`、`updated`（状态、个人评分、短评或日期变化）和 `removed`。`partial: false` 表示本轮完成，不代表重新读取了所有旧记录。退出码 `2` 时 `path` 指向进度文件，续传仍用原来的 `-o` 路径。
 
+## 在对话中确认标记
+
+用户明确要求修改时，Agent 先用 `whoami --json` 核对登录账号，用确定的条目 ID 预览。例如，`douban rate ID --score N --private --dry-run --json` 预览一条私密评分。已有记录要沿用原可见性时，省略 `--private`。
+
+对照 `before` 和 `after`，在对话里列出作品、状态、评分、短评和可见性的变化。用户确认后，Agent 只对选中的条目提交：`mark`、`rate`、`comment`、`unmark` 保留已确认的参数和 `--json`，去掉 `--dry-run`。这些命令不会再弹出终端确认。账号、条目或改动有变化时，先重新预览。`edit` 的交互限制见下节。
+
+单条命令也返回数组。逐条核对 `ok: true`、`dryRun: false` 和 `after`。`changed: true` 表示已写入并读回，`changed: false` 表示记录原本就符合要求。预览、取消或未执行不能算作保存成功。
+
 ## 确认批量结果
 
 ```bash
