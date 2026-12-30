@@ -13,11 +13,9 @@ import { finishReview, type ReviewOutput } from './review-output.js';
 import { sleep } from '../utils/timing.js';
 
 export type Operation = 'patch' | 'comment' | 'remove' | 'editor';
-export interface WriteTarget {
+export interface WriteItem {
   ref: SubjectRef;
   title?: string;
-}
-export interface WriteItem extends WriteTarget {
   patch: RecordPatch;
 }
 

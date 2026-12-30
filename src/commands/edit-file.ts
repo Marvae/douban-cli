@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { readJsonArray } from './json-input.js';
 import { isRecord } from '../api/common.js';
 import type { RecordPatch } from '../api/record.js';
@@ -9,6 +10,39 @@ export const STATUS_KEYS = {
   movie: { wish: 'wish', collect: 'watched', do: 'watching' },
   book: { wish: 'wish', collect: 'read', do: 'reading' }
 } as const;
+
+export function ratingFields(value: unknown, text = ''): RecordPatch {
+  const rating = Number(value);
+  if (!Number.isInteger(rating) || rating < 1 || rating > 5) throw new CliArgumentError('评分必须是 1-5 的整数');
+  const comment = text.trim();
+  return comment ? { rating, comment } : { rating };
+}
+
+export function commentFields(kind: SubjectKind, text = ''): RecordPatch {
+  const comment = text.trim();
+  if (!comment) throw new CliArgumentError(`短评内容不能为空。单条模式：douban ${kind === 'book' ? 'book ' : ''}comment <id> "短评"`);
+  return { comment };
+}
+
+/** Only split the leading fields: ISBNs may contain spaces and comments may contain commas or tabs. */
+export function readTextBatch(file: string, kind: SubjectKind, shared: RecordPatch, format: 'id' | 'rate' | 'comment' = 'id') {
+  const lines = readFileSync(file, 'utf8').split(/\r?\n/).map(line => line.trim()).filter(line => line && !line.startsWith('#'));
+  if (!lines.length) throw new CliArgumentError(`批量文件为空: ${file}`);
+  return lines.map(line => {
+    if (format === 'id') return { ref: parseSubjectRef(kind, line), patch: shared };
+    const index = line.search(/[,\t]/);
+    if (index <= 0) {
+      const fields = format === 'rate' ? '<id>,<score>' : '<id>,<comment>';
+      throw new CliArgumentError(`批量文件格式错误: ${line}。应为 ${fields}`);
+    }
+    const ref = parseSubjectRef(kind, line.slice(0, index));
+    const rest = line.slice(index + 1).trim();
+    if (format === 'comment') return { ref, patch: { ...shared, ...commentFields(kind, rest) } };
+    const split = rest.search(/[,\t]/);
+    const fields = split < 0 ? ratingFields(rest) : ratingFields(rest.slice(0, split), rest.slice(split + 1));
+    return { ref, patch: { ...shared, ...fields } };
+  });
+}
 
 const keys = new Set(['id', 'isbn', 'status', 'score', 'comment', 'tags', 'private']);
 

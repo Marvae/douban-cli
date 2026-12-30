@@ -1,4 +1,3 @@
-import { readFileSync } from 'node:fs';
 import { Command } from 'commander';
 import { ensureAuth } from '../auth/index.js';
 import {
@@ -12,13 +11,13 @@ import type { SubjectActionKind, SubjectInterest } from '../api/mutations.js';
 import { getSubjectTitle } from '../api/subject.js';
 import { isReadBlocked } from '../api/common.js';
 import { canPrompt } from '../ui/prompt.js';
-import { readEditFile, STATUS_KEYS } from './edit-file.js';
+import { commentFields, ratingFields, readEditFile, readTextBatch, STATUS_KEYS } from './edit-file.js';
 import { describeRecord } from '../ui/record-editor.js';
-import { commentPatch, nextDelayMs, runReview, type Operation, type WriteItem, type WriteTarget } from './record-review.js';
+import { commentPatch, nextDelayMs, runReview, type Operation, type WriteItem } from './record-review.js';
 import { withSpinner } from '../ui/spinner.js';
 import { CliArgumentError, describeCliError, withErrorHandler } from '../utils/error.js';
 import { validateReviewOutput, type ReviewOutput } from './review-output.js';
-import { formatResolvedLabel, parseSubjectRef, resolveSubject, resolveSubjectId } from './resolve.js';
+import { formatResolvedLabel, resolveSubject, resolveSubjectId } from './resolve.js';
 import { parseDelaySeconds, sleep } from '../utils/timing.js';
 import { ACCOUNT_WRITE_GROUP, formatStars, STATUS_LABELS, subjectLabel } from '../ui/output.js';
 
@@ -45,42 +44,12 @@ function interactive(opts: WriteOptions): boolean {
 }
 
 /** Picking a match identifies the subject; only the final preview authorizes a write. */
-async function singleTarget(kind: SubjectActionKind, input: string | undefined, opts: WriteOptions): Promise<WriteTarget> {
+async function singleItem(kind: SubjectActionKind, input: string | undefined, opts: WriteOptions, patch: RecordPatch): Promise<WriteItem> {
   const target = await resolveSubject(kind, input ?? '', Boolean(opts.json), { prompt: interactive(opts), requireChoice: true });
   if ((target.searched || target.linked) && !opts.dryRun && !interactive(opts)) {
     throw new CliArgumentError(`按${target.linked ? '链接' : '名称'}修改需要交互确认；请改用 ID${kind === 'book' ? ' 或 ISBN' : ''}：${formatResolvedLabel(target)}`);
   }
-  return { ref: { id: target.id }, title: target.title };
-}
-
-function readBatchLines(filePath: string): string[] {
-  const lines = readFileSync(filePath, 'utf8')
-    .split(/\r?\n/)
-    .map((line) => line.trim())
-    .filter((line) => line.length > 0 && !line.startsWith('#'));
-  if (lines.length === 0) throw new CliArgumentError(`批量文件为空: ${filePath}`);
-  return lines;
-}
-
-/** Batch lines name subjects by ID (or ISBN for books) and never by title. */
-function batchTargets(kind: SubjectActionKind, filePath: string): WriteTarget[] {
-  return readBatchLines(filePath).map((line) => ({ ref: parseSubjectRef(kind, line) }));
-}
-
-async function writeTargets(kind: SubjectActionKind, id: string | undefined, opts: WriteOptions): Promise<WriteTarget[]> {
-  return opts.file ? batchTargets(kind, opts.file) : [await singleTarget(kind, id, opts)];
-}
-
-function splitBatchLine(kind: SubjectActionKind, line: string, format: string): [WriteTarget, string] {
-  const index = line.search(/[,\t]/);
-  if (index <= 0) throw new CliArgumentError(`批量文件格式错误: ${line}。应为 ${format}`);
-  return [{ ref: parseSubjectRef(kind, line.slice(0, index)) }, line.slice(index + 1).trim()];
-}
-
-function parseScore(value: unknown): number {
-  const score = Number(value);
-  if (!Number.isInteger(score) || score < 1 || score > 5) throw new CliArgumentError('评分必须是 1-5 的整数');
-  return score;
+  return { ref: { id: target.id }, title: target.title, patch };
 }
 
 /** Options shared by every edit: tags and visibility. */
@@ -204,7 +173,7 @@ function registerKindCommands(parent: Command, profile: KindProfile): void {
     if (!interactive(opts) && !(opts.file && opts.dryRun)) throw new CliArgumentError('edit 需要交互式终端；仅预览请用 --file 和 --dry-run');
     const patch = sharedPatch(opts);
     if (opts.file) return runWrites(readEditFile(opts.file, kind, patch.private), opts, profile);
-    await runWrites([{ ...await singleTarget(kind, id, opts), patch }], opts, profile, 'editor');
+    await runWrites([await singleItem(kind, id, opts, patch)], opts, profile, 'editor');
   }));
 
   const mark = group(parent.command(`mark [${subjectArg}]`))
@@ -221,8 +190,8 @@ function registerKindCommands(parent: Command, profile: KindProfile): void {
     if (!startEditing && selected.length !== 1) throw new CliArgumentError(`必须且只能选择 ${statusHelp} 之一`);
     if (!id && !opts.file) throw new CliArgumentError(missing);
     const patch = { ...sharedPatch(opts), status: selected[0]?.status };
-    const targets = await writeTargets(kind, id, opts);
-    await runWrites(targets.map(target => ({ ...target, patch })), opts, profile, startEditing ? 'editor' : 'patch');
+    const items = opts.file ? readTextBatch(opts.file, kind, patch) : [await singleItem(kind, id, opts, patch)];
+    await runWrites(items, opts, profile, startEditing ? 'editor' : 'patch');
   }));
 
   const rate = group(parent.command(`rate [${subjectArg}] [comment]`))
@@ -237,24 +206,9 @@ function registerKindCommands(parent: Command, profile: KindProfile): void {
     rejectMixedInput(opts, Boolean(id || comment || opts.score));
     if (!id && !opts.file) throw new CliArgumentError(missing);
     const shared: RecordPatch = { ...sharedPatch(opts), status: opts[keys.do] ? 'do' : 'collect' };
-    const withComment = (patch: RecordPatch, text: string): RecordPatch => {
-      const body = text.trim();
-      return body ? { ...patch, comment: body } : patch;
-    };
-    let items: WriteItem[];
-    if (opts.file) {
-      items = readBatchLines(String(opts.file)).map((line) => {
-        const [target, rest] = splitBatchLine(kind, line, '<id>,<score>');
-        const split = rest.search(/[,\t]/);
-        const score = split < 0 ? rest : rest.slice(0, split);
-        const text = split < 0 ? '' : rest.slice(split + 1);
-        return { ...target, patch: withComment({ ...shared, rating: parseScore(score) }, text) };
-      });
-    } else {
-      const rating = parseScore(opts.score);
-      const target = await singleTarget(kind, id, opts);
-      items = [{ ...target, patch: withComment({ ...shared, rating }, String(comment ?? '')) }];
-    }
+    const items = opts.file
+      ? readTextBatch(opts.file, kind, shared, 'rate')
+      : [await singleItem(kind, id, opts, { ...shared, ...ratingFields(opts.score, comment) })];
     await runWrites(items, opts, profile);
   }));
 
@@ -267,20 +221,9 @@ function registerKindCommands(parent: Command, profile: KindProfile): void {
     rejectMixedInput(opts, Boolean(id || text));
     if (!id && !opts.file) throw new CliArgumentError(missing);
     const shared = sharedPatch(opts);
-    const emptyComment = new CliArgumentError(`短评内容不能为空。单条模式：douban ${prefix}comment <id> "短评"`);
-    let items: WriteItem[];
-    if (opts.file) {
-      items = readBatchLines(String(opts.file)).map((line) => {
-        const [target, body] = splitBatchLine(kind, line, '<id>,<comment>');
-        if (!body) throw emptyComment;
-        return { ...target, patch: { ...shared, comment: body } };
-      });
-    } else {
-      const body = String(text ?? '').trim();
-      if (!body) throw emptyComment;
-      const target = await singleTarget(kind, id, opts);
-      items = [{ ...target, patch: { ...shared, comment: body } }];
-    }
+    const items = opts.file
+      ? readTextBatch(opts.file, kind, shared, 'comment')
+      : [await singleItem(kind, id, opts, { ...shared, ...commentFields(kind, text) })];
     await runWrites(items, opts, profile, 'comment');
   }));
 
@@ -297,8 +240,8 @@ function registerKindCommands(parent: Command, profile: KindProfile): void {
   }, async (id: string | undefined, opts) => {
     rejectMixedInput(opts, Boolean(id));
     if (!id && !opts.file) throw new CliArgumentError(missing);
-    const targets = await writeTargets(kind, id, opts);
-    await runWrites(targets.map(target => ({ ...target, patch: {} })), opts, profile, 'remove');
+    const items = opts.file ? readTextBatch(opts.file, kind, {}) : [await singleItem(kind, id, opts, {})];
+    await runWrites(items, opts, profile, 'remove');
   }));
 
   // Reading your own record is not a write: it sits with the account or book reads.
