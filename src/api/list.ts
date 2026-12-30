@@ -66,8 +66,6 @@ export interface DoulistEntry {
   url: string;
 }
 
-export type Doulist = Awaited<ReturnType<typeof getDoulist>>;
-
 /** Accept a numeric doulist ID or a https://www.douban.com/doulist/<id>/ URL. */
 export function parseDoulistId(input: string): string {
   const value = input.trim();

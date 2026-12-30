@@ -42,9 +42,6 @@ export interface MovieVendor {
 }
 
 export type MovieDetail = Awaited<ReturnType<typeof getMovieDetail>>;
-export type EpisodeDetail = Awaited<ReturnType<typeof getEpisode>>;
-export type Top250Item = Awaited<ReturnType<typeof getTop250>>[number];
-export type NowShowingItem = Awaited<ReturnType<typeof getNowShowing>>[number];
 
 export interface ComingItem {
   id: string;

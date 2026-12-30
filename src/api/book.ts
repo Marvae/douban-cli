@@ -24,7 +24,6 @@ export type BookItem = ParsedBookListItem;
 export type BookSearchItem = BookItem & { year?: string };
 export type BookDetail = Awaited<ReturnType<typeof getBookInfo>>;
 export type BookSeries = { title: string; url: string; total?: number };
-export type BookNoteItem = Awaited<ReturnType<typeof getBookNotes>>['items'][number];
 
 type BookCount = 'rating_count' | 'comment_count' | 'review_count' | 'annotation_count';
 
