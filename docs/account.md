@@ -78,7 +78,7 @@ douban record 1292052             # 查看当前记录
 
 **预览时**输入编号编辑，`-编号` 跳过或恢复，`q` 取消。评分输入 `0` 清除，短评或标签输入 `-` 清除。编辑菜单里回车返回预览；预览页上，只有私密修改时回车提交，涉及公开或删除必须输入 `y`。
 
-单条修改也能用豆瓣条目链接。按名称或链接修改需在终端确认，非交互时只能预览。`--dry-run` 永不提交。**`--json` 和管道不会询问确认**，`mark`、`rate`、`comment`、`unmark` 传 ID 或 ISBN 可直接写入。`review`、`follow` 和 `unfollow` 不走上述预览流程。
+单条修改也能用豆瓣条目链接。四位数字按名称查，指定 ID 用 `id:数字`；批量文件中的数字仍按 ID 或 ISBN 处理。按名称或链接修改需在终端确认，非交互时只能预览。`--dry-run` 永不提交。**`--json` 和管道不会询问确认**，`mark`、`rate`、`comment`、`unmark` 传 ID 或 ISBN 可直接写入。`review`、`follow` 和 `unfollow` 不走上述预览流程。
 
 ## 批量操作
 
@@ -98,7 +98,7 @@ douban edit --file records.json                     # 在终端里编辑、确�
 
 只接受 ID，图书也可用 `isbn`。`status` 必填：影视用 `wish / watching / watched`，图书用 `wish / reading / read`。可选 `score`（1–5，`null` 清除）、`comment`、`tags`（字符串数组）、`private`（布尔值）。`--private` 与单条设置冲突时不会提交。
 
-只改同一个字段也可用文本文件，每行一条：`mark` 和 `unmark` 只填 ID，`rate` 填 `ID,评分,短评`（短评可省略），`comment` 填 `ID,短评`。默认间隔 1–2 秒，`--delay` 可指定秒数。
+只改同一个字段也可用文本文件，每行一条：`mark` 和 `unmark` 每行只填一个 ID，不要附加书名或其他列；图书也可用完整 ISBN（允许空格和连字符，会检查校验位）。`rate` 填 `ID,评分,短评`（短评可省略），`comment` 填 `ID,短评`。默认间隔 1–2 秒，`--delay` 可指定秒数。
 
 交互提交前会重新读取，记录已变或提交失败就停止。已成功的不会回滚，**不要重跑整批**。需要接着处理时用[回执和剩余草稿](scripting.md#确认批量结果)。
 

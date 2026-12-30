@@ -97,6 +97,14 @@ describe('resolveSubject', () => {
     expect(mocks.searchBooks).not.toHaveBeenCalled();
   });
 
+  it('distinguishes a numeric title from an explicit ID, and never searches a mistyped ISBN', async () => {
+    await expect(resolveSubject('movie', 'id:1917', true)).resolves.toEqual({ id: '1917', searched: false });
+    await expect(resolveSubject('book', '978-7-5366-9293-1', true)).rejects.toBeInstanceOf(CliArgumentError);
+    expect(mocks.getOptionalSessionCookies).not.toHaveBeenCalled();
+    mocks.searchMovies.mockResolvedValue([movie({ id: '1234567', title: '2046' })]);
+    await expect(resolveSubject('movie', '2046', true)).resolves.toMatchObject({ id: '1234567', searched: true });
+  });
+
   it('resolves a book ISBN without searching', async () => {
     mocks.resolveBookIdByIsbn.mockResolvedValue('2567698');
     await expect(resolveSubject('book', '978-7-5366-9293-0', true)).resolves.toEqual({

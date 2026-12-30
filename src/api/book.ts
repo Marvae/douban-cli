@@ -190,10 +190,18 @@ export async function getLatestBooks(category = '全部', limit = 20): Promise<B
   return items.slice(0, limit);
 }
 
-/** Normalize an ISBN-10 or ISBN-13 (hyphens and spaces allowed), or return null. */
+/** Check the complete ISBN, including the check digit, before resolving a write target. */
 export function parseIsbn(input: string): string | null {
-  const compact = input.replace(/[\s-]/g, '').toUpperCase();
-  return /^(?:97[89]\d{10}|\d{9}[\dX])$/.test(compact) ? compact : null;
+  const value = input.trim().toUpperCase();
+  if (!/^\d[\d -]*[\dX]$/.test(value)) return null;
+  const compact = value.replace(/[ -]/g, '');
+  if (!/^(?:97[89]\d{10}|\d{9}[\dX])$/.test(compact)) return null;
+  const ten = compact.length === 10;
+  const sum = [...compact].reduce((total, char, index) => {
+    const weight = ten ? 10 - index : index % 2 ? 3 : 1;
+    return total + weight * (char === 'X' ? 10 : Number(char));
+  }, 0);
+  return sum % (ten ? 11 : 10) === 0 ? compact : null;
 }
 
 /** Resolve an ISBN through the `/isbn/<isbn>/` redirect, which is not throttled like search. */

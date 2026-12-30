@@ -1,5 +1,5 @@
 import { Command, Help } from 'commander';
-import { resolveBookIdByIsbn, parseIsbn } from '../api/book.js';
+import { resolveBookIdByIsbn } from '../api/book.js';
 import { isRecord, STALE_SESSION_WARNING, type SessionReadOptions } from '../api/common.js';
 import { searchSubjects, type SubjectSearchResult } from '../api/search.js';
 import type { SubjectKind } from '../api/subject.js';
@@ -7,13 +7,14 @@ import { getOptionalSessionCookies } from '../auth/index.js';
 import { CliArgumentError, createErrorPayload, withErrorHandler } from '../utils/error.js';
 import { parseDelaySeconds, sleep } from '../utils/timing.js';
 import { readJsonArray } from './json-input.js';
-import { subjectLinkId } from './resolve.js';
+import { bookIsbn, subjectLinkId } from './resolve.js';
 import { STATUS_KEYS } from './edit-file.js';
 import { ACCOUNT_WRITE_GROUP } from '../ui/output.js';
 
 interface Query {
   title: string;
   linkedId?: string;
+  isbn?: string;
   year?: string;
   type?: string;
 }
@@ -29,6 +30,11 @@ function parseQuery(value: unknown, kind: SubjectKind): Query {
   if (linkedId) {
     if (year !== undefined || type !== undefined) throw new CliArgumentError('条目链接只解析 ID，不能指定 year 或 type');
     return { title: row.title.trim().split(/[?#]/)[0], linkedId };
+  }
+  const isbn = kind === 'book' ? bookIsbn(row.title.trim()) : null;
+  if (isbn) {
+    if (year !== undefined || type !== undefined) throw new CliArgumentError('ISBN 直接查条目，不能指定 year 或 type');
+    return { title: row.title.trim(), isbn };
   }
   if (year !== undefined && ((typeof year !== 'string' && typeof year !== 'number') || !/^\d{4}$/.test(String(year)))) throw new CliArgumentError('year 必须是四位年份');
   if (type !== undefined && type !== kind && !(kind === 'movie' && type === 'tv')) throw new CliArgumentError('type 与条目类型不符');
@@ -58,12 +64,11 @@ async function resolveBatch(kind: SubjectKind, queries: Query[], delay: number) 
   // ISBN-only batches never need a login. Reuse the same search context so
   // an expired session falls back to anonymous access just once per batch.
   let session: SessionReadOptions | undefined;
-  for (const { linkedId, ...query } of queries) {
+  for (const { linkedId, isbn, ...query } of queries) {
     if (linkedId) {
       items.push({ query, status: 'url', id: linkedId, matches: [], warnings: [] });
       continue;
     }
-    const isbn = kind === 'book' ? parseIsbn(query.title) : null;
     const key = isbn ?? query.title.toLowerCase();
     let result = cache.get(key);
     if (!result && stopped) {

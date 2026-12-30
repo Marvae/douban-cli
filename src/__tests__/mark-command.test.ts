@@ -125,11 +125,28 @@ describe('mark commands', () => {
       mocks.resolveBookIdByIsbn.mockResolvedValue('34800934');
 
       await run(['book', 'mark', '978-7-5442-6950-6', '--read', '--dry-run']);
-      await run(['book', 'mark', '--file', batchFile('9787544269506\n2567698\n'), '--read', '--dry-run', '--delay', '0']);
+      await run(['book', 'mark', '--file', batchFile('978 7 5442 6950 6\n2567698\n'), '--read', '--dry-run', '--delay', '0']);
 
       expect(mocks.resolveBookIdByIsbn.mock.calls.map(([isbn]) => isbn)).toEqual(['9787544269506', '9787544269506']);
       expect(mocks.editSubjectRecord.mock.calls.map(([kind, id]) => [kind, id]))
         .toEqual([['book', '34800934'], ['book', '34800934'], ['book', '2567698']]);
+    });
+
+    it.each(['978 7 5442 6950 7', '2567698,another-id'])('rejects the entire removal batch on an invalid reference: %s', async bad => {
+      setUp();
+      await run(['book', 'unmark', '--file', batchFile(`2567698\n${bad}`)]);
+      expect(process.exitCode).toBe(1);
+      expect(mocks.ensureAuth).not.toHaveBeenCalled();
+      expect(mocks.removeSubjectRecord).not.toHaveBeenCalled();
+    });
+
+    it('does not treat a year-like title as permission to modify a numeric ID', async () => {
+      setUp();
+      mocks.searchBooks.mockResolvedValue([{ id: '1234567', title: '1984' }]);
+      await run(['book', 'mark', '1984', '--read']);
+      expect(mocks.searchBooks).toHaveBeenCalled();
+      expect(mocks.editSubjectRecord).not.toHaveBeenCalled();
+      expect(process.exitCode).toBe(1);
     });
 
     it('writes a searched title only after confirmation in a terminal; a dry run just previews it', async () => {

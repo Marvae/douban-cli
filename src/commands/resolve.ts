@@ -137,10 +137,19 @@ export function formatResolvedLabel(subject: Pick<ResolvedSubject, 'id' | 'title
 
 export type SubjectRef = { id: string } | { isbn: string };
 
+/** A mistyped ISBN must not fall through to a title search. */
+export function bookIsbn(text: string): string | null {
+  const isbn = parseIsbn(text);
+  if (!isbn && /^[\dXx\s-]+$/.test(text) && text.replace(/[\s-]/g, '').length >= 10) {
+    throw new CliArgumentError('ISBN 格式或校验位错误，请核对数字');
+  }
+  return isbn;
+}
+
 /** Batch files identify an exact subject and never search. */
 export function parseSubjectRef(kind: SubjectKind, value: string): SubjectRef {
   const text = value.trim();
-  const isbn = kind === 'book' ? parseIsbn(text) : null;
+  const isbn = kind === 'book' ? bookIsbn(text) : null;
   if (isbn) return { isbn };
   if (isNumericId(text) && text.length < 10) return { id: text };
   throw new CliArgumentError(`无效${NOUN[kind]} ID${kind === 'book' ? ' 或 ISBN' : ''}: ${value}`);
@@ -207,17 +216,25 @@ export async function resolveSubject(
   quiet: boolean,
   options: ResolveOptions = {}
 ): Promise<ResolvedSubject> {
-  const query = input.trim();
+  const raw = input.trim();
+  const byTitle = raw.startsWith('title:');
+  const query = byTitle ? raw.slice(6).trim() : raw;
+  if (raw.startsWith('id:')) {
+    const id = raw.slice(3).trim();
+    if (!isNumericId(id) || id.length >= 10) throw new CliArgumentError('id: 后请填写豆瓣条目 ID');
+    return { id, searched: false };
+  }
   if (!query) throw new CliArgumentError(`请提供${NOUN[kind]} ID${kind === 'book' ? '、ISBN 或书名' : '或片名'}`);
   const linkedId = subjectLinkId(kind, query);
   if (linkedId) return { id: linkedId, searched: false, linked: true };
-  const isbn = kind === 'book' ? parseIsbn(query) : null;
+  const isbn = kind === 'book' && !byTitle ? bookIsbn(query) : null;
   if (isbn) {
     const id = await resolveBookIdByIsbn(isbn);
     if (!quiet) console.log(`\n🔎 ISBN ${isbn} 对应条目 ${id}`);
     return { id, searched: false };
   }
-  if (isNumericId(query) && query.length < 10) return { id: query, searched: false };
+  // Four-digit titles such as 1984 and 1917 must go through title confirmation.
+  if (!byTitle && isNumericId(query) && query.length !== 4 && query.length < 10) return { id: query, searched: false };
 
   const warnings: string[] = [];
   const cookies = await getOptionalSessionCookies();

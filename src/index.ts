@@ -100,7 +100,7 @@ if (process.argv.length <= 2) {
   // A bare subject link is always a detail lookup, never a write.
   const args = process.argv.slice(2);
   const link = parseSubjectLink(args[0]);
-  if (link) args.splice(0, 1, ...(link.kind === 'movie' ? ['movie'] : ['book', 'info']), link.id);
+  if (link) args.unshift(...(link.kind === 'movie' ? ['movie'] : ['book', 'info']));
   else if (args[0] === 'book' && args[1] && parseSubjectLink(args[1])) args.splice(1, 0, 'info');
   program.parseAsync(args, { from: 'user' }).catch((error) => {
     handleProgramError(error);

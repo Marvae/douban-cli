@@ -38,6 +38,6 @@ description: >-
 
 ### 标记和评分
 
-1. 只用用户确认的 ID 或 ISBN。先 `--dry-run` 展示状态、评分、短评和可见性。`--json` 本身可以写入。私密记录加 `--private`；`rate` 默认标为看过或读过，在看或在读需支持 `--watching` 或 `--reading`。
+1. 只用用户确认的 ID 或 ISBN。单条命令中四位数字按名称查；纯数字名称用 `title:数字`，明确指定 ID 用 `id:数字`。批量文件只填 ID 或完整 ISBN。先 `--dry-run` 展示状态、评分、短评和可见性。`--json` 本身可以写入。私密记录加 `--private`；`rate` 默认标为看过或读过，在看或在读需支持 `--watching` 或 `--reading`。
 2. 混合草稿用 `edit --file` 或 `book edit --file`。JSON 数组每项含 `id`（书也可用 `isbn`）、`status`，按需填 `score`、`comment`、`tags`、`private`。用 `capabilities edit --json` 或 `capabilities book edit --json` 查 `draftStatuses`。
 3. 账号变更交给用户确认；交互提交由用户亲自操作。用 `--receipt` 或 `record` 核实，退出码 `0` 也可能是取消。只继续处理 `not_attempted`，结果不明时先核实，不自动重试。

@@ -95,7 +95,8 @@ export function registerCalendarCommand(program: Command): void {
         if (pause) await withSpinner('正在读取追剧日历…', () => sleep(3000), !opts.json);
         pause = true;
         try {
-          const { id, searched } = await resolveSubject('movie', subject, Boolean(opts.json));
+          const { id, searched } = opts.watching ? { id: subject, searched: false }
+            : await resolveSubject('movie', subject, Boolean(opts.json));
           if (seen.has(id)) continue;
           seen.add(id);
           if (searched) await sleep(3000);

@@ -151,7 +151,9 @@ describe('search', () => {
 describe('ISBN', () => {
   it('normalizes ISBN-10 and ISBN-13 input and rejects subject IDs', () => {
     expect(parseIsbn('978-7-5366-9293-0')).toBe('9787536692930');
-    expect(parseIsbn('753669293x')).toBe('753669293X');
+    expect(parseIsbn('0 8044 2957 x')).toBe('080442957X');
+    expect(parseIsbn('0804429571')).toBeNull();
+    expect(parseIsbn('9787536692931')).toBeNull();
     expect(parseIsbn('2567698')).toBeNull();
   });
 

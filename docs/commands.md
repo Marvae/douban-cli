@@ -23,7 +23,7 @@ douban book top250 --page 2
 
 有豆瓣链接就直接查：`douban 'https://movie.douban.com/subject/3001114/'`，也可以把链接用在 `movie`、`book info`、`comments` 等命令里。电影、剧集和图书支持电脑版和手机版的条目页，不跟随短链接。知道 ISBN 也可以直接查书。
 
-同名电影可能是翻拍，书也可能有不同译本。拿不准时先搜索，再用 ID 查详情。
+同名电影可能是翻拍，书也可能有不同译本。拿不准时先搜索，再用 ID 查详情。单条查询里，`1984` 这样的四位数字按名称查。其他纯数字片名或书名加 `title:`，明确指定豆瓣 ID 用 `id:`。
 
 ```bash
 douban search 沙丘

@@ -63,7 +63,7 @@ function readBatchLines(filePath: string): string[] {
 
 /** Batch lines name subjects by ID (or ISBN for books) and never by title. */
 function batchTargets(kind: SubjectActionKind, filePath: string): WriteTarget[] {
-  return readBatchLines(filePath).map((line) => ({ ref: parseSubjectRef(kind, line.split(/[\s,]/)[0] || '') }));
+  return readBatchLines(filePath).map((line) => ({ ref: parseSubjectRef(kind, line) }));
 }
 
 async function writeTargets(kind: SubjectActionKind, id: string | undefined, opts: WriteOptions): Promise<WriteTarget[]> {
@@ -176,7 +176,7 @@ function registerKindCommands(parent: Command, profile: KindProfile): void {
   const subjectArg = kind === 'book' ? 'query' : 'id-or-title';
   const missing = `请提供${noun}（ID${kind === 'book' ? '、ISBN' : ''}或名称）或使用 --file`;
   const group = (command: Command) => command.helpGroup(ACCOUNT_WRITE_GROUP)
-    .addHelpText('after', '\n按名称或豆瓣条目链接修改需交互确认，非交互提交请指定 ID。');
+    .addHelpText('after', '\n按名称或豆瓣条目链接修改需交互确认。单条四位数字按名称查，指定 ID 用 id:数字。');
   const statusHelp = statusFlags.map(({ flag }) => flag).join(' / ');
 
   const edit = group(parent.command(`edit [${subjectArg}]`))
