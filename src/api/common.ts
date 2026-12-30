@@ -101,10 +101,19 @@ function stripTags(text: string): string {
     .replace(/<[^>]+>/g, ' ');
 }
 
-export function cleanText(text: unknown): string {
-  if (typeof text !== 'string') return '';
+function plainText(text: string): string {
   // Douban titles sometimes carry invisible direction marks that break table alignment.
-  return decodeHtml(stripTags(text)).replace(/[\u200b-\u200f\u202a-\u202e\u2060\ufeff]/g, '').replace(/\s+/g, ' ').trim();
+  return decodeHtml(stripTags(text)).replace(/[\u200b-\u200f\u202a-\u202e\u2060\ufeff]/g, '');
+}
+
+export function cleanText(text: unknown): string {
+  return typeof text === 'string' ? plainText(text).replace(/\s+/g, ' ').trim() : '';
+}
+
+export function cleanParagraphs(text: unknown): string {
+  if (typeof text !== 'string') return '';
+  return plainText(text.replace(/<br\s*\/?>|<\/p>/gi, '\n')).split(/\r\n?|\n/)
+    .map(line => line.replace(/\s+/g, ' ').trim()).join('\n').replace(/\n{3,}/g, '\n\n').trim();
 }
 
 export function normalizeTitle(title: unknown, kind?: string): string {

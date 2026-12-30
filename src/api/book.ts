@@ -1,5 +1,6 @@
 import {
   BOOK_BASE,
+  cleanParagraphs,
   cleanText,
   fetchHtml,
   fetchHtmlPage,
@@ -83,6 +84,7 @@ export interface BookNoteItem {
   id: string;
   user: string;
   chapter: string;
+  page: number | null;
   content: string;
   time: string;
   url: string;
@@ -399,13 +401,13 @@ export async function getBookNotes(
 ): Promise<SubjectPaginatedResult<BookNoteItem>> {
   return readPostPage('book', bookId, 'annotations', start, limit, (row, post) => {
     const chapter = cleanText(row.chapter) || cleanText(row.title);
-    const content = cleanText(row.abstract);
+    const content = cleanParagraphs(row.abstract);
     if (!chapter && !content) return null;
     return {
       ...post,
       user: (isRecord(row.author) && cleanText(row.author.name)) || post.user,
-      chapter: chapter || '-', content,
-      url: cleanText(row.url) || `${BOOK_BASE}/annotation/${post.id}/`
+      chapter: chapter || '-', page: normalizeCount(row.page) || null, content,
+      url: `${BOOK_BASE}/annotation/${post.id}/`
     };
   });
 }

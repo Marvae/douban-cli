@@ -5,6 +5,7 @@ import {
   type SubjectKind, type SubjectPaginatedResult, type SubjectRatingStats
 } from '../api/subject.js';
 import { compactNumber, printListHeading, printPosts, printRatingBars, subjectLabel } from '../ui/output.js';
+import { truncateDisplay } from '../ui/text.js';
 import { withPagination } from '../ui/pagination.js';
 import { withSpinner } from '../ui/spinner.js';
 import { printWarnings, withErrorHandler } from '../utils/error.js';
@@ -86,13 +87,17 @@ export function registerSubjectCommands(parent: Command, kind: SubjectKind): voi
       }));
   }
   add('comments', '热门短评', '💬', (id, start, n) => getSubjectComments(kind, id, 'hot', start, n), printPosts);
-  add('reviews', movie ? '热门影评' : '热门书评', '📝', (id, start, n) => getSubjectReviews(kind, id, start, n), printPosts);
-  if (!movie) add('notes', '读书笔记', '📒', getBookNotes, (items, start) => {
+  add('reviews', movie ? '热门影评摘要和原文链接' : '热门书评摘要和原文链接', '📝',
+    (id, start, n) => getSubjectReviews(kind, id, start, n), (items, start) => printPosts(items, start, true));
+  if (!movie) add('notes', '读书笔记摘要和原文链接', '📒', getBookNotes, (items, start) => {
     if (!items.length) console.log('暂无内容');
     items.forEach((item, index) => {
-      console.log(`${String(start + index + 1).padStart(2)}. ${item.user} · ${item.chapter}`);
-      console.log(`    ${item.content}`);
-      console.log(`    ${item.time}\n`);
+      const page = item.page ? `第${item.page}页` : '';
+      const chapter = item.chapter === '-' ? '' : item.chapter;
+      const heading = [item.user, page && !chapter.includes(page) && page, chapter, item.time].filter(Boolean).join(' · ');
+      console.log(`${String(start + index + 1).padStart(2)}. ${heading}`);
+      if (item.content) console.log(`    ${truncateDisplay(item.content, 320).replaceAll('\n', '\n    ')}`);
+      console.log(`    原文：${item.url}\n`);
     });
   });
 }

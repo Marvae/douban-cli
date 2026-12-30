@@ -64,6 +64,18 @@ describe('book parsers', () => {
 });
 
 describe('book API orchestration', () => {
+  it('keeps note paragraphs and distinguishes an unknown page from a page number', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json({ annotations: [
+      { id: '1', chapter: '序', page: 0, abstract: '第一段\r\n\r\n第二段<br>第三行' },
+      { id: '2', page: 202, chapter: '尾声', abstract: '笔记', url: 'https://example.org/' }
+    ] })));
+    const { items } = await getBookNotes('42');
+    expect(items).toMatchObject([
+      { page: null, content: '第一段\n\n第二段\n第三行' },
+      { page: 202, chapter: '尾声', url: 'https://book.douban.com/annotation/2/' }
+    ]);
+  });
+
   it('rejects malformed annotation responses instead of returning an empty list', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => Response.json({})));
 

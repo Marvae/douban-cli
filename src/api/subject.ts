@@ -1,4 +1,4 @@
-import { cleanText, fetchJson, isRecord, normalizeTitle, readWarning, ResponseSchemaError, type PartialRead } from './common.js';
+import { cleanParagraphs, cleanText, fetchJson, isRecord, normalizeTitle, readWarning, ResponseSchemaError, type PartialRead } from './common.js';
 
 export type SubjectKind = 'movie' | 'book';
 
@@ -251,12 +251,12 @@ export async function readPostPage<T>(
 export function getSubjectReviews(kind: SubjectKind, subjectId: string, start = 0, limit = 20): Promise<SubjectPaginatedResult<SubjectReviewItem>> {
   return readPostPage(kind, subjectId, 'reviews', start, limit, (row, post) => {
     const title = cleanText(row.title);
-    const summary = cleanText(row.abstract);
+    const summary = cleanParagraphs(row.abstract);
     if (!title && !summary) return null;
     return {
       ...post, rating: isRecord(row.rating) ? countOf(row.rating.value) : 0,
       votes: countOf(row.useful_count), content: `【${title || '无标题'}】${summary}`,
-      url: cleanText(row.url) || `https://${kind}.douban.com/review/${post.id}/`
+      url: `https://${kind}.douban.com/review/${post.id}/`
     };
   });
 }
