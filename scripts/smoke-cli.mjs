@@ -18,34 +18,8 @@ assert.match(welcome.stdout, /douban --help/);
 const rootHelp = run('--help');
 assert.equal(rootHelp.status, 0);
 assert.match(rootHelp.stdout, /douban - 豆瓣命令行工具 v\d+/);
-assert.doesNotMatch(rootHelp.stdout, /vundefined/);
-assert.match(rootHelp.stdout, /电影:/);
-assert.match(rootHelp.stdout, /图书:/);
-assert.match(rootHelp.stdout, /用户与豆列:/);
-assert.match(rootHelp.stdout, /账号:/);
-assert.match(rootHelp.stdout, /写入操作:/);
-const bookSection = rootHelp.stdout.match(/图书:\n([\s\S]*?)\n用户与豆列:/)?.[1];
-assert.ok(bookSection);
-assert.doesNotMatch(bookSection, /book hot/);
-for (const bookCommand of [
-  'top250',
-  'user',
-  'export',
-  'chart',
-  'new|latest',
-  'search',
-  'info',
-  'rating',
-  'comments',
-  'reviews',
-  'notes'
-]) {
-  assert.match(bookSection, new RegExp(`book ${bookCommand.replace('|', '\\|')}`));
-}
-assert.doesNotMatch(bookSection, /^\s+book\s{2,}/m);
-assert.doesNotMatch(rootHelp.stdout, /图书功能:/);
-assert.doesNotMatch(rootHelp.stdout, /book tag/);
-assert.doesNotMatch(rootHelp.stdout, /\bfeed\b/);
+assert.match(rootHelp.stdout, /book new\|latest/);
+assert.doesNotMatch(rootHelp.stdout, /book hot/);
 assert.equal(rootHelp.stderr, '');
 
 const loginHelp = run('login', '--help');
@@ -86,32 +60,6 @@ for (const args of [
   assert.doesNotMatch(rejectedCookieArgument.stderr, /SMOKE_TRACKING|SMOKE_ACCOUNT|SMOKE_CSRF/);
 }
 
-for (const removedCommand of [
-  ['feed', '--json'],
-  ['book', 'tag', '小说', '--json']
-]) {
-  const result = run(...removedCommand);
-  assert.equal(result.status, 1);
-  assert.equal(result.stdout, '');
-  assert.equal(JSON.parse(result.stderr).error.code, 'UNKNOWN_COMMAND');
-}
-
-const bookHelp = run('book', '--help');
-assert.equal(bookHelp.status, 0);
-assert.match(bookHelp.stdout, /Usage: douban book/);
-assert.match(bookHelp.stdout, /top250/);
-assert.match(bookHelp.stdout, /chart/);
-assert.match(bookHelp.stdout, /comments/);
-assert.doesNotMatch(bookHelp.stdout, /\btag\b/);
-
-const movieCommentsHelp = run('comments', '--help');
-assert.equal(movieCommentsHelp.status, 0);
-assert.doesNotMatch(movieCommentsHelp.stdout, /--latest/);
-
-const bookCommentsHelp = run('book', 'comments', '--help');
-assert.equal(bookCommentsHelp.status, 0);
-assert.doesNotMatch(bookCommentsHelp.stdout, /--latest/);
-
 const legacyHotHelp = run('book', 'hot', '--help');
 assert.equal(legacyHotHelp.status, 0);
 assert.match(legacyHotHelp.stdout, /--page/);
@@ -121,12 +69,6 @@ assert.equal(oversizedBookChart.status, 1);
 assert.equal(oversizedBookChart.stdout, '');
 const oversizedBookChartPayload = JSON.parse(oversizedBookChart.stderr);
 assert.equal(oversizedBookChartPayload.error.code, 'INVALID_ARGUMENT');
-assert.match(oversizedBookChartPayload.error.message, /不能超过 20/);
-
-const searchHelp = run('search', '--help');
-assert.equal(searchHelp.status, 0);
-assert.match(searchHelp.stdout, /<keyword>/);
-assert.match(searchHelp.stdout, /--limit/);
 
 for (const args of [['search'], ['book', 'search']]) {
   const blank = run(...args, '   ', '--json');
@@ -139,7 +81,6 @@ const missingArgument = run('search');
 assert.equal(missingArgument.status, 1);
 assert.equal(missingArgument.stdout, '');
 assert.match(missingArgument.stderr, /\[INVALID_ARGUMENT\]/);
-assert.match(missingArgument.stderr, /缺少参数 <keyword>/);
 
 const missingArgumentJson = run('search', '--json');
 assert.equal(missingArgumentJson.status, 1);

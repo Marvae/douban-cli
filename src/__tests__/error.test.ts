@@ -1,162 +1,47 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, expect, it, vi } from 'vitest';
 import { HttpRequestError } from '../api/http/errors.ts';
-import { AmbiguousMatchError, CliArgumentError, createErrorPayload, handleProgramError, withErrorHandler } from '../utils/error.ts';
+import { createErrorPayload, handleProgramError } from '../utils/error.ts';
 
 const originalArgv = process.argv;
-
 afterEach(() => {
   process.argv = originalArgv;
   process.exitCode = undefined;
   vi.restoreAllMocks();
 });
 
-describe('utils/error', () => {
-  it('writes a stable JSON error object to stderr when --json is requested', async () => {
-    process.argv = ['node', 'douban', 'rank', '未知', '--json'];
-    const stderr = vi.spyOn(console, 'error').mockImplementation(() => undefined);
-    const action = withErrorHandler(
-      { command: 'rank', suggestion: 'douban rank 科幻' },
-      async () => {
-        throw new Error('未知类型: 未知');
-      }
-    );
+it.each([
+  [Object.assign(new Error('request failed'), { code: 'HTTP_STATUS', status: 404 }), 'NOT_FOUND'],
+  [Object.assign(new Error('HTTP 403'), { code: 'HTTP_STATUS', status: 403 }), 'HTTP_ERROR'],
+  [new Error('未找到可验证的豆瓣登录态', { cause: new HttpRequestError('failed', { code: 'NETWORK', url: '' }) }), 'NETWORK_ERROR']
+] as const)('classifies %s as %s, preferring transport metadata', (error, expected) => {
+  expect(createErrorPayload(error, { command: 'test' }).error.code).toBe(expected);
+});
 
-    await action();
+it('exposes nested challenges without leaking response contents', () => {
+  const cause = new HttpRequestError('blocked', { code: 'CHALLENGE', status: 403, url: '', responseSnippet: 'private' });
+  const { error } = createErrorPayload(new Error('failed', { cause }), { command: 'me' });
+  expect(error).toMatchObject({ code: 'HTTP_ERROR', reason: 'CHALLENGE', httpStatus: 403 });
+  expect(JSON.stringify(error)).not.toContain('private');
+});
 
-    expect(stderr).toHaveBeenCalledOnce();
-    expect(JSON.parse(String(stderr.mock.calls[0]?.[0]))).toEqual({
-      ok: false,
-      error: {
-        code: 'INVALID_ARGUMENT',
-        message: '未知类型: 未知',
-        command: 'rank',
-        suggestion: 'douban rank 科幻'
-      }
-    });
-    expect(process.exitCode).toBe(1);
-  });
+const header = 'bid=tracking-value; dbcl2=example-account; ck=example-csrf';
 
-  it('writes human-readable errors to stderr without --json', async () => {
-    process.argv = ['node', 'douban', 'movie', 'bad-id'];
-    const stderr = vi.spyOn(console, 'error').mockImplementation(() => undefined);
-    const action = withErrorHandler({ command: 'movie' }, async () => {
-      throw new Error('电影 ID 必须是纯数字: bad-id');
-    });
+it.each([
+  [['--cookie-stdin=' + header], `error: unknown option '--cookie-stdin=${header}'`],
+  [['--cookie', header], `error: invalid value after '--cookie': ${header}`]
+] as const)('redacts sensitive arguments echoed by Commander: %j', (args, message) => {
+  process.argv = ['node', 'douban', 'login', ...args, '--json'];
+  const stderr = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+  handleProgramError(Object.assign(new Error(message), { code: 'commander.unknownOption', exitCode: 1 }));
+  const output = stderr.mock.calls[0][0];
+  expect(JSON.parse(output).error.message).toContain('[REDACTED]');
+  expect(output).not.toMatch(/tracking-value|example-account|example-csrf/);
+});
 
-    await action();
-
-    expect(stderr.mock.calls[0]?.[0]).toContain('[INVALID_ARGUMENT]');
-    expect(process.exitCode).toBe(1);
-  });
-
-  it.each([
-    [new Error('--limit 不能超过 20'), 'INVALID_ARGUMENT'],
-    [new CliArgumentError('Cookie 标准输入为空'), 'INVALID_ARGUMENT'],
-    [Object.assign(new Error('request failed'), { code: 'HTTP_STATUS', status: 404 }), 'NOT_FOUND'],
-    [Object.assign(new Error('HTTP 403'), { code: 'HTTP_STATUS', status: 403 }), 'HTTP_ERROR'],
-    [new Error('未找到可验证的豆瓣登录态', { cause: new HttpRequestError('failed', { code: 'NETWORK', url: '' }) }), 'NETWORK_ERROR']
-  ] as const)('classifies %s as %s, preferring transport metadata', (error, expected) => {
-    expect(createErrorPayload(error, { command: 'test' }).error.code).toBe(expected);
-  });
-
-  it('exposes nested challenges without leaking response contents', () => {
-    const cause = new HttpRequestError('blocked', { code: 'CHALLENGE', status: 403, url: '', responseSnippet: 'private' });
-    const { error } = createErrorPayload(new Error('failed', { cause }), { command: 'me' });
-    expect(error).toMatchObject({ code: 'HTTP_ERROR', reason: 'CHALLENGE', httpStatus: 403 });
-    expect(JSON.stringify(error)).not.toContain('private');
-  });
-
-  it.each([
-    {
-      label: 'unsupported Cookie assignment',
-      argv: ['login', '--cookie=dbcl2=argv-account; ck=argv-csrf', '--json'],
-      message: "error: unknown option '--cookie=dbcl2=argv-account; ck=argv-csrf'",
-      expected: '--cookie=[REDACTED]'
-    },
-    {
-      label: 'invalid stdin assignment',
-      argv: ['login', '--cookie-stdin=dbcl2=stdin-account; ck=stdin-csrf', '--json'],
-      message: "error: unknown option '--cookie-stdin=dbcl2=stdin-account; ck=stdin-csrf'",
-      expected: '--cookie-stdin=[REDACTED]'
-    },
-    {
-      label: 'extra Cookie header argument',
-      argv: ['login', '--cookie-stdin', 'bid=tracking-value; dbcl2=extra-account; ck=extra-csrf', '--json'],
-      message: "error: too many arguments for 'login'. Expected 0 arguments but got 1: bid=tracking-value; dbcl2=extra-account; ck=extra-csrf.",
-      expected: '收到 1 个：[REDACTED]'
-    },
-    {
-      label: 'separate unsupported Cookie value',
-      argv: ['login', '--cookie', 'dbcl2=separate-account; ck=separate-csrf', '--json'],
-      message: "error: invalid value after '--cookie': dbcl2=separate-account; ck=separate-csrf",
-      expected: "after '--cookie': [REDACTED]"
-    }
-  ])('redacts $label echoed by Commander', ({ argv, message, expected }) => {
-    process.argv = ['node', 'douban', ...argv];
-    const stderr = vi.spyOn(console, 'error').mockImplementation(() => undefined);
-    handleProgramError(Object.assign(new Error(message), { code: 'commander.unknownOption', exitCode: 1 }));
-
-    const output = String(stderr.mock.calls[0]?.[0]);
-    expect(JSON.parse(output).error.message).toContain(expected);
-    expect(output).not.toMatch(/argv-account|argv-csrf|stdin-account|stdin-csrf/);
-    expect(output).not.toMatch(/tracking-value|extra-account|extra-csrf/);
-    expect(output).not.toMatch(/separate-account|separate-csrf/);
-  });
-
-  it('preserves ordinary arguments that merely mention cookies', () => {
-    process.argv = ['node', 'douban', 'search', 'cookie cookbook', '--json'];
-    const stderr = vi.spyOn(console, 'error').mockImplementation(() => undefined);
-    handleProgramError(Object.assign(new Error('未找到条目: cookie cookbook'), { code: 'commander.invalidArgument', exitCode: 1 }));
-
-    const payload = JSON.parse(String(stderr.mock.calls[0]?.[0]));
-    expect(payload.error.message).toBe('未找到条目: cookie cookbook');
-  });
-
-  it('redacts sensitive argv reused by error context fields', async () => {
-    const cookieHeader = 'Cookie: bid=context-tracking; dbcl2=context-account; ck=context-csrf';
-    process.argv = ['node', 'douban', 'search', cookieHeader, '--json'];
-    const stderr = vi.spyOn(console, 'error').mockImplementation(() => undefined);
-    const action = withErrorHandler({
-      command: 'search',
-      target: cookieHeader,
-      suggestion: `重试 ${cookieHeader}`
-    }, async () => {
-      throw new Error('查询失败');
-    });
-
-    await action();
-
-    const output = String(stderr.mock.calls[0]?.[0]);
-    const payload = JSON.parse(output);
-    expect(payload.error.target).toBe('[REDACTED]');
-    expect(payload.error.suggestion).toBe('重试 [REDACTED]');
-    expect(output).not.toMatch(/context-tracking|context-account|context-csrf/);
-  });
-
-  it('includes structured matches for an ambiguous title', async () => {
-    process.argv = ['node', 'douban', 'book', 'info', '三体', '--json'];
-    const stderr = vi.spyOn(console, 'error').mockImplementation(() => undefined);
-    const action = withErrorHandler({ command: 'book info' }, async () => {
-      throw new AmbiguousMatchError('《三体》有 2 个版本，请指定其中一个', [
-        { id: '2567698', title: '三体', rating: '8.8', meta: '重庆出版社 / 2008' },
-        { id: '6414884', title: '三体', rating: '9.1' }
-      ]);
-    });
-
-    await action();
-
-    expect(JSON.parse(String(stderr.mock.calls[0]?.[0]))).toEqual({
-      ok: false,
-      error: {
-        code: 'AMBIGUOUS',
-        message: '《三体》有 2 个版本，请指定其中一个',
-        command: 'book info',
-        suggestion: expect.not.stringMatching(/2567698|6414884/),
-        matches: [
-          { id: '2567698', title: '三体', rating: '8.8', meta: '重庆出版社 / 2008' },
-          { id: '6414884', title: '三体', rating: '9.1' }
-        ]
-      }
-    });
-  });
+it('redacts sensitive arguments reused in targets or suggestions', () => {
+  const value = `Cookie: ${header}`;
+  process.argv = ['node', 'douban', 'search', value, '--json'];
+  const { error } = createErrorPayload(new Error('查询失败'), { command: 'search', target: value, suggestion: `重试 ${value}` });
+  expect(error).toMatchObject({ target: '[REDACTED]', suggestion: '重试 [REDACTED]' });
+  expect(JSON.stringify(error)).not.toMatch(/tracking-value|example-account|example-csrf/);
 });

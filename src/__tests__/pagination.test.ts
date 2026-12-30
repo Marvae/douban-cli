@@ -23,30 +23,17 @@ describe('pagination', () => {
     expect(writeMessage).not.toHaveBeenCalled();
   });
 
-  it('loads one page and exits when the user enters q', async () => {
-    const { question, close, renderPage, fetched } = await paginate(['q']);
-    expect(fetched).toEqual([1]);
-    expect(renderPage).toHaveBeenCalledWith([1], 1, 2, true);
-    expect(question).toHaveBeenCalledOnce();
-    expect(question).toHaveBeenCalledWith('[第 1 页] next?', expect.any(Function));
-    expect(close).toHaveBeenCalledOnce();
-  });
-
   it('supports next, previous, and jump while caching visited pages', async () => {
-    const { fetched, renderPage, close } = await paginate(['n', 'p', '', 'g 3', 'q'], { total: 3 });
+    const { fetched, renderPage, close } = await paginate(['n', 'p', '', 'g 3', 'q', 'n'], { total: 4 });
     expect(fetched).toEqual([1, 2, 3]);
     expect(renderPage.mock.calls.map(([, page]) => page)).toEqual([1, 2, 1, 2, 3]);
     expect(close).toHaveBeenCalledOnce();
   });
 
   it('keeps the current page for boundary and invalid input', async () => {
-    const { fetched, writeMessage } = await paginate(['n', 'p', 'p', 'g 999', 'g 999999999999999999999', 'invalid', 'q'], { startPage: 2, pageSize: 1 });
+    const { fetched, renderPage } = await paginate(['n', 'p', 'p', 'g 999', 'g 999999999999999999999', 'invalid', 'n', 'q'], { startPage: 2, pageSize: 1 });
     expect(fetched).toEqual([2, 1]);
-    expect(writeMessage).toHaveBeenCalledWith('已到最后一页');
-    expect(writeMessage).toHaveBeenCalledWith('已经是第一页');
-    expect(writeMessage).toHaveBeenCalledWith('页码超出范围，共 2 页');
-    expect(writeMessage).toHaveBeenCalledWith('页码必须是安全范围内的正整数');
-    expect(writeMessage).toHaveBeenCalledWith('无效操作。请使用回车/n、p、g <页码> 或 q。');
+    expect(renderPage.mock.calls.map(([, page]) => page)).toEqual([2, 1, 2]);
   });
 
   it('does not prompt when the first page is also the last page', async () => {

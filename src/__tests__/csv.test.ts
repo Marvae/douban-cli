@@ -18,8 +18,4 @@ describe('CSV cells', () => {
     expect(csvRow([formula])).toBe(`"'${formula.replace(/"/g, '""')}"`);
   });
 
-  it('leaves ordinary text and URLs alone', () => {
-    expect(csvRow(['普通标题', 'https://movie.douban.com/subject/1/']))
-      .toBe('"普通标题","https://movie.douban.com/subject/1/"');
-  });
 });

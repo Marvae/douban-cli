@@ -1,5 +1,5 @@
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import os from 'node:os';
+import { readFileSync, writeFileSync } from 'node:fs';
+import { tempDir } from './temp-dir.ts';
 import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { Command } from 'commander';
@@ -64,7 +64,6 @@ afterEach(() => {
 describe('mark commands', () => {
   it.each([
     ['mark', '1292052', '--wish', '--file', 'items.txt'],
-    ['rate', '1292052', '--score', '5', '--file', 'ratings.txt'],
     ['rate', '1292052', '值得重看', '--score', '5', '--file', 'ratings.txt'],
     ['comment', '1292052', 'good', '--file', 'comments.txt'],
     ['unmark', '1292052', '--file', 'items.txt'],
@@ -92,11 +91,8 @@ describe('mark commands', () => {
 
   describe('choosing the subject', () => {
     const record = (id: string, status: string) => ({ kind: 'movie', id, url: '', status, rating: null, tags: [], private: false, comment: '' });
-    const directories: string[] = [];
     const batchFile = (contents: string) => {
-      const directory = mkdtempSync(path.join(os.tmpdir(), 'douban-mark-'));
-      directories.push(directory);
-      const file = path.join(directory, 'items.txt');
+      const file = path.join(tempDir(), 'items.txt');
       writeFileSync(file, contents);
       return file;
     };
@@ -104,10 +100,6 @@ describe('mark commands', () => {
       process.argv = ['node', 'douban', ...args, ...(json ? ['--json'] : [])];
       await createProgram().parseAsync(process.argv);
     };
-
-    afterEach(() => {
-      for (const directory of directories.splice(0)) rmSync(directory, { recursive: true, force: true });
-    });
 
     function setUp(): void {
       vi.spyOn(console, 'log').mockImplementation(() => undefined);
@@ -196,7 +188,8 @@ describe('mark commands', () => {
       expect(process.exitCode).toBe(1);
       const payload = JSON.parse(String(vi.mocked(console.error).mock.calls[0]?.[0]));
       expect(payload.error.code).toBe('AMBIGUOUS');
-      expect(payload.error.matches.map((match: { id: string }) => match.id)).toEqual(['2567698', '6414884']);
+      expect(payload.error.matches).toMatchObject(editions);
+      expect(payload.error.suggestion).not.toMatch(/2567698|6414884/);
       expect(mocks.ask).not.toHaveBeenCalled();
       expect(mocks.editSubjectRecord).not.toHaveBeenCalled();
     });
@@ -304,9 +297,9 @@ describe('mark commands', () => {
         status: 'collect', rating: 5, comment: '值得重看'
       });
 
-      mocks.editSubjectRecord.mockClear();
       await run(['rate', '1292052', '--score', '5', '--dry-run']);
-      expect(mocks.editSubjectRecord.mock.calls[0]?.[2]).toEqual({ status: 'collect', rating: 5 });
+      expect(mocks.editSubjectRecord).toHaveBeenCalledTimes(2);
+      expect(mocks.editSubjectRecord.mock.calls[1][2]).toEqual({ status: 'collect', rating: 5 });
     });
 
     it('previews a private in-progress rating and comment together without marking the work finished', async () => {
