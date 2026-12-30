@@ -72,8 +72,8 @@
     "vitest": "^5.0.5"
   },
   "files": [
-    "dist",
-    "skills",
+    "dist/**/*.js",
+    "skills/douban-cli/SKILL.md",
     "README.md",
     "LICENSE"
   ],
