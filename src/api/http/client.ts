@@ -1,6 +1,5 @@
-import { HttpRequestError } from './errors.js';
-
-type ResponseKind = 'html' | 'json';
+import { setTimeout as sleep } from 'node:timers/promises';
+import { HttpRequestError, type HttpErrorCode } from './errors.js';
 
 export interface HttpClientOptions {
   defaultHeaders?: Record<string, string>;
@@ -19,251 +18,134 @@ export interface HtmlPage {
   status: number;
 }
 
-interface TextResponse {
-  text: string;
-  url: string;
-  status: number;
-}
-
 const RETRYABLE_STATUS = new Set([408, 500, 502, 503, 504]);
-
-function defaultSleep(delayMs: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, delayMs));
-}
+const contentTypes = {
+  json: /(?:^|\s|;)application\/(?:[\w.+-]+\+)?json(?:\s*;|$)/i,
+  html: /(?:text\/html|application\/xhtml\+xml|text\/plain)/i
+};
 
 function responseSnippet(text: string): string {
   return text.replace(/\s+/g, ' ').trim().slice(0, 240);
 }
 
-function parseRetryAfter(value: string | null, now = Date.now()): number | null {
+function parseRetryAfter(value: string | null): number | null {
   if (!value) return null;
   const seconds = Number(value);
-  if (Number.isFinite(seconds) && seconds >= 0) {
-    return Math.round(seconds * 1000);
-  }
-
-  const dateMs = Date.parse(value);
-  if (!Number.isFinite(dateMs)) return null;
-  return Math.max(0, dateMs - now);
-}
-
-function isJsonContentType(contentType: string): boolean {
-  return /(?:^|\s|;)application\/(?:[\w.+-]+\+)?json(?:\s*;|$)/i.test(contentType);
-}
-
-function isHtmlContentType(contentType: string): boolean {
-  return /(?:text\/html|application\/xhtml\+xml|text\/plain)/i.test(contentType);
+  if (Number.isFinite(seconds) && seconds >= 0) return Math.round(seconds * 1000);
+  const date = Date.parse(value);
+  return Number.isFinite(date) ? Math.max(0, date - Date.now()) : null;
 }
 
 function isChallengeHtml(html: string): boolean {
-  const normalized = html.toLowerCase();
-  return (
-    (normalized.includes('name="sec"') && normalized.includes('id="sec"'))
-    || normalized.includes('sec.douban.com')
+  return (/name="sec"/i.test(html) && /id="sec"/i.test(html))
+    || /sec\.douban\.com/i.test(html)
     || html.includes('检测到有异常请求')
     || html.includes('访问豆瓣的方式有点异常')
-    || (html.includes('载入中') && /验证码|安全验证|机器人/.test(html))
-  );
+    || (html.includes('载入中') && /验证码|安全验证|机器人/.test(html));
 }
 
 function isLoginHtml(html: string): boolean {
-  return (
-    /<title[^>]*>\s*(?:登录豆瓣|豆瓣登录)[\s\S]*?<\/title>/i.test(html)
-    || (/accounts\.douban\.com\/passport\/login/i.test(html) && /(?:form_email|form_password|account-form)/i.test(html))
-  );
+  return /<title[^>]*>\s*(?:登录豆瓣|豆瓣登录)[\s\S]*?<\/title>/i.test(html)
+    || (/accounts\.douban\.com\/passport\/login/i.test(html) && /(?:form_email|form_password|account-form)/i.test(html));
 }
 
-function isLoginRedirect(finalUrl: string): boolean {
-  if (!finalUrl) return false;
-  try {
-    const parsed = new URL(finalUrl);
-    return parsed.hostname === 'accounts.douban.com' && /\/passport\/login/.test(parsed.pathname);
-  } catch {
-    return false;
-  }
-}
-
-function validateRedirect(requestUrl: string, responseUrl: string): void {
+function validateRedirect(url: string, responseUrl: string): URL | undefined {
   if (!responseUrl) return;
-
-  let requested: URL;
-  let resolved: URL;
-  try {
-    requested = new URL(requestUrl);
-    resolved = new URL(responseUrl);
-  } catch {
-    throw new HttpRequestError(`Invalid redirect target for ${requestUrl}`, {
-      code: 'REDIRECT',
-      url: requestUrl
-    });
-  }
-
-  if (resolved.protocol !== 'https:') {
-    throw new HttpRequestError(`Refused non-HTTPS redirect for ${requestUrl}`, {
-      code: 'REDIRECT',
-      url: requestUrl
-    });
-  }
-
-  const requestedIsDouban = requested.hostname === 'douban.com' || requested.hostname.endsWith('.douban.com');
-  const resolvedIsDouban = resolved.hostname === 'douban.com' || resolved.hostname.endsWith('.douban.com');
-  if (requestedIsDouban && !resolvedIsDouban) {
-    throw new HttpRequestError(`Refused redirect outside douban.com for ${requestUrl}`, {
-      code: 'REDIRECT',
-      url: requestUrl
-    });
-  }
+  const source = URL.parse(url);
+  const target = URL.parse(responseUrl);
+  const invalid = (message: string) => new HttpRequestError(`${message} for ${url}`, { code: 'REDIRECT', url });
+  if (!source || !target) throw invalid('Invalid redirect target');
+  if (target.protocol !== 'https:') throw invalid('Refused non-HTTPS redirect');
+  const douban = /(^|\.)douban\.com$/;
+  if (douban.test(source.hostname) && !douban.test(target.hostname)) throw invalid('Refused redirect outside douban.com');
+  return target;
 }
 
 export class HttpClient {
-  private readonly defaultHeaders: Record<string, string>;
-  private readonly timeoutMs: number;
   private readonly maxAttempts: number;
-  private readonly baseRetryDelayMs: number;
-  private readonly maxRetryDelayMs: number;
-  private readonly fetchImpl: typeof fetch;
-  private readonly sleep: (delayMs: number) => Promise<void>;
-  private readonly random: () => number;
+  private readonly baseDelay: number;
+  private readonly maxDelay: number;
+  private readonly wait: (ms: number) => Promise<void>;
 
-  constructor(options: HttpClientOptions = {}) {
-    this.defaultHeaders = options.defaultHeaders ?? {};
-    this.timeoutMs = options.timeoutMs ?? 30000;
+  constructor(private readonly options: HttpClientOptions = {}) {
     this.maxAttempts = Math.max(1, Math.trunc(options.maxAttempts ?? 3));
-    this.baseRetryDelayMs = Math.max(0, options.baseRetryDelayMs ?? 150);
-    this.maxRetryDelayMs = Math.max(this.baseRetryDelayMs, options.maxRetryDelayMs ?? 10000);
-    this.fetchImpl = options.fetchImpl ?? ((input, init) => fetch(input, init));
-    this.sleep = options.sleep ?? defaultSleep;
-    this.random = options.random ?? Math.random;
+    this.baseDelay = Math.max(0, options.baseRetryDelayMs ?? 150);
+    this.maxDelay = Math.max(this.baseDelay, options.maxRetryDelayMs ?? 10000);
+    this.wait = options.sleep ?? sleep;
   }
 
   async getJson<T>(url: string, headers: Record<string, string> = {}): Promise<T> {
     const { text } = await this.getText(url, headers, 'json');
     try {
       return JSON.parse(text) as T;
-    } catch (error) {
+    } catch (cause) {
       throw new HttpRequestError(`Invalid JSON response from ${url}`, {
-        code: 'INVALID_JSON',
-        url,
-        responseSnippet: responseSnippet(text),
-        cause: error
+        code: 'INVALID_JSON', url, responseSnippet: responseSnippet(text), cause
       });
     }
   }
 
   async getHtml(url: string, headers: Record<string, string> = {}): Promise<string> {
-    const { text } = await this.getText(url, headers, 'html');
-    return text;
+    return (await this.getText(url, headers, 'html')).text;
   }
 
   async getHtmlPage(url: string, headers: Record<string, string> = {}): Promise<HtmlPage> {
-    const response = await this.getText(url, headers, 'html');
-    return {
-      html: response.text,
-      url: response.url,
-      status: response.status
-    };
+    const { text, url: finalUrl, status } = await this.getText(url, headers, 'html');
+    return { html: text, url: finalUrl, status };
   }
 
-  private async getText(url: string, headers: Record<string, string>, kind: ResponseKind): Promise<TextResponse> {
-    let lastError: unknown;
+  private backoff(attempt: number): number {
+    const jitter = 0.75 + (this.options.random ?? Math.random)() * 0.5;
+    return Math.min(Math.round(this.baseDelay * 2 ** (attempt - 1) * jitter), this.maxDelay);
+  }
 
-    for (let attempt = 1; attempt <= this.maxAttempts; attempt += 1) {
+  private async getText(url: string, headers: Record<string, string>, kind: keyof typeof contentTypes) {
+    const { fetchImpl = fetch, timeoutMs = 30000, defaultHeaders } = this.options;
+    for (let attempt = 1; ; attempt++) {
+      let response: Response;
+      let text: string;
       try {
-        const response = await this.fetchImpl(url, {
-          method: 'GET',
-          headers: { ...this.defaultHeaders, ...headers },
-          redirect: 'follow',
-          signal: AbortSignal.timeout(this.timeoutMs)
+        response = await fetchImpl(url, {
+          method: 'GET', headers: { ...defaultHeaders, ...headers }, redirect: 'follow',
+          signal: AbortSignal.timeout(timeoutMs)
         });
-        const text = await response.text();
-        const snippet = responseSnippet(text);
-
-        validateRedirect(url, response.url);
-        if (isLoginRedirect(response.url) || isLoginHtml(text)) {
-          throw new HttpRequestError(`Authentication is required for ${url}`, {
-            code: 'AUTH_REQUIRED',
-            url,
-            status: response.status,
-            attempts: attempt,
-            responseSnippet: snippet
-          });
-        }
-        if (isChallengeHtml(text)) {
-          throw new HttpRequestError(`Anti-bot challenge returned for ${url}`, {
-            code: 'CHALLENGE',
-            url,
-            status: response.status,
-            attempts: attempt,
-            responseSnippet: snippet
-          });
-        }
-
-        if (!response.ok) {
-          const retryAfterMs = parseRetryAfter(response.headers.get('retry-after'));
-          // A rate limit without a cooldown is not a transient server failure.
-          const retryable = RETRYABLE_STATUS.has(response.status)
-            || (response.status === 429 && retryAfterMs !== null && retryAfterMs > 0);
-          // Stop rather than retry earlier than the server permits when its
-          // requested cooldown exceeds this client's automatic wait budget.
-          if (retryable && attempt < this.maxAttempts
-            && (retryAfterMs === null || retryAfterMs <= this.maxRetryDelayMs)) {
-            await this.sleep(this.retryDelayMs(attempt, response.headers.get('retry-after')));
-            continue;
-          }
-          throw new HttpRequestError(`HTTP ${response.status} for ${url}`, {
-            code: 'HTTP_STATUS',
-            url,
-            status: response.status,
-            attempts: attempt,
-            retryable,
-            responseSnippet: snippet
-          });
-        }
-
-        const contentType = response.headers.get('content-type') || '';
-        const validContentType = kind === 'json'
-          ? isJsonContentType(contentType)
-          : isHtmlContentType(contentType);
-        if (!validContentType) {
-          throw new HttpRequestError(`Unexpected content-type "${contentType || 'missing'}" for ${url}`, {
-            code: 'CONTENT_TYPE',
-            url,
-            status: response.status,
-            attempts: attempt,
-            responseSnippet: snippet
-          });
-        }
-
-        return {
-          text,
-          url: response.url || url,
-          status: response.status
-        };
-      } catch (error) {
-        if (error instanceof HttpRequestError) throw error;
-        lastError = error;
+        text = await response.text();
+      } catch (cause) {
+        if (cause instanceof HttpRequestError) throw cause;
         if (attempt < this.maxAttempts) {
-          await this.sleep(this.retryDelayMs(attempt, null));
+          await this.wait(this.backoff(attempt));
           continue;
         }
+        throw new HttpRequestError(`Network request failed for ${url}`, {
+          code: 'NETWORK', url, attempts: attempt, retryable: true, cause
+        });
       }
+
+      const { status } = response;
+      const failure = (code: HttpErrorCode, message: string, retryable = false) => new HttpRequestError(message, {
+        code, url, status, attempts: attempt, retryable, responseSnippet: responseSnippet(text)
+      });
+      const target = validateRedirect(url, response.url);
+      if ((target?.hostname === 'accounts.douban.com' && target.pathname.includes('/passport/login')) || isLoginHtml(text)) {
+        throw failure('AUTH_REQUIRED', `Authentication is required for ${url}`);
+      }
+      if (isChallengeHtml(text)) throw failure('CHALLENGE', `Anti-bot challenge returned for ${url}`);
+
+      if (!response.ok) {
+        const delay = parseRetryAfter(response.headers.get('retry-after'));
+        // Never guess a cooldown for a rate limit or shorten a server-requested wait.
+        const retryable = RETRYABLE_STATUS.has(status) || (status === 429 && delay !== null && delay > 0);
+        if (retryable && attempt < this.maxAttempts && (delay === null || delay <= this.maxDelay)) {
+          await this.wait(delay ?? this.backoff(attempt));
+          continue;
+        }
+        throw failure('HTTP_STATUS', `HTTP ${status} for ${url}`, retryable);
+      }
+      const contentType = response.headers.get('content-type') || '';
+      if (!contentTypes[kind].test(contentType)) {
+        throw failure('CONTENT_TYPE', `Unexpected content-type "${contentType || 'missing'}" for ${url}`);
+      }
+      return { text, url: response.url || url, status };
     }
-
-    throw new HttpRequestError(`Network request failed for ${url}`, {
-      code: 'NETWORK',
-      url,
-      attempts: this.maxAttempts,
-      retryable: true,
-      cause: lastError
-    });
-  }
-
-  private retryDelayMs(attempt: number, retryAfter: string | null): number {
-    const requestedDelay = parseRetryAfter(retryAfter);
-    if (requestedDelay !== null) return Math.min(requestedDelay, this.maxRetryDelayMs);
-
-    const exponential = this.baseRetryDelayMs * (2 ** Math.max(0, attempt - 1));
-    const jitter = 0.75 + this.random() * 0.5;
-    return Math.min(Math.round(exponential * jitter), this.maxRetryDelayMs);
   }
 }
