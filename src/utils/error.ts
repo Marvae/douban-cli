@@ -1,17 +1,10 @@
-import { HttpRequestError, type HttpErrorCode } from '../api/http/errors.js';
+import { HttpRequestError } from '../api/http/errors.js';
 
 type CommandErrorContext = {
   command: string;
   target?: string;
   options?: string;
   suggestion?: string;
-};
-
-type ErrorContextFactory<T extends unknown[]> = (args: T, error: unknown) => CommandErrorContext;
-
-type CommanderErrorLike = Error & {
-  code?: string;
-  exitCode?: number;
 };
 
 export type CliErrorCode =
@@ -32,20 +25,6 @@ export type SubjectMatch = {
   meta?: string;
 };
 
-export type CliErrorPayload = {
-  ok: false;
-  error: {
-    code: CliErrorCode;
-    message: string;
-    command: string;
-    target?: string;
-    suggestion?: string;
-    matches?: SubjectMatch[];
-    reason?: HttpErrorCode;
-    httpStatus?: number;
-  };
-};
-
 export class CliArgumentError extends Error {
   readonly code = 'INVALID_ARGUMENT';
 
@@ -58,12 +37,10 @@ export class CliArgumentError extends Error {
 /** Title search hit more than one edition or work; the caller must pick an ID. */
 export class AmbiguousMatchError extends Error {
   readonly code = 'AMBIGUOUS';
-  readonly matches: SubjectMatch[];
 
-  constructor(message: string, matches: SubjectMatch[]) {
+  constructor(message: string, readonly matches: SubjectMatch[]) {
     super(message);
     this.name = 'AmbiguousMatchError';
-    this.matches = matches;
   }
 }
 
@@ -132,50 +109,27 @@ function typedCommandPath(argv: readonly string[] = process.argv.slice(2)): stri
   return words;
 }
 
-function isCommanderError(error: unknown): error is CommanderErrorLike {
+function isCommanderError(error: unknown): error is Error & { code: string; exitCode?: number } {
   return error instanceof Error && 'code' in error && String(error.code).startsWith('commander.');
 }
 
-function errorChain(error: unknown): Set<Error> {
-  const visited = new Set<Error>();
-  let current = error;
-
-  while (current instanceof Error && !visited.has(current)) {
-    visited.add(current);
-    current = current.cause;
+function structuredCode(error: Error): CliErrorCode | undefined {
+  if (!('code' in error)) return;
+  const code = String(error.code);
+  if (code === 'INVALID_ARGUMENT' || code === 'AMBIGUOUS' || code === 'AUTH_REQUIRED') return code;
+  if (code === 'NETWORK') return 'NETWORK_ERROR';
+  if (code === 'HTTP_STATUS') {
+    const status = 'status' in error ? Number(error.status) : undefined;
+    if (status === 401) return 'AUTH_REQUIRED';
+    if (status === 404) return 'NOT_FOUND';
+    if (status === 429) return 'RATE_LIMITED';
+    return 'HTTP_ERROR';
   }
-  return visited;
-}
-
-function structuredErrorCode(chain: Set<Error>): CliErrorCode | undefined {
-  for (const current of chain) {
-    const structuredCode = 'code' in current ? String(current.code) : '';
-    const structuredStatus = 'status' in current ? Number(current.status) : Number.NaN;
-
-    if (structuredCode === 'NETWORK') return 'NETWORK_ERROR';
-    if (structuredCode === 'INVALID_ARGUMENT') return 'INVALID_ARGUMENT';
-    if (structuredCode === 'AMBIGUOUS') return 'AMBIGUOUS';
-    if (structuredCode === 'AUTH_REQUIRED') return 'AUTH_REQUIRED';
-    if (structuredCode === 'HTTP_STATUS') {
-      if (structuredStatus === 401) return 'AUTH_REQUIRED';
-      if (structuredStatus === 404) return 'NOT_FOUND';
-      if (structuredStatus === 429) return 'RATE_LIMITED';
-      return 'HTTP_ERROR';
-    }
-    if (['CHALLENGE', 'CONTENT_TYPE', 'INVALID_JSON', 'REDIRECT', 'SCHEMA_MISMATCH'].includes(structuredCode)) {
-      return 'HTTP_ERROR';
-    }
-  }
+  if (['CHALLENGE', 'CONTENT_TYPE', 'INVALID_JSON', 'REDIRECT', 'SCHEMA_MISMATCH'].includes(code)) return 'HTTP_ERROR';
   return undefined;
 }
 
-function classifyError(error: unknown, message: string, chain: Set<Error>): CliErrorCode {
-  if (isCommanderError(error)) {
-    return error.code === 'commander.unknownCommand' ? 'UNKNOWN_COMMAND' : 'INVALID_ARGUMENT';
-  }
-  const code = structuredErrorCode(chain);
-  if (code) return code;
-
+function fallbackCode(message: string): CliErrorCode {
   // Older callers and native errors may only supply a message. Order matters.
   const text = message.toLowerCase();
   if (/enotfound|fetch failed|econnreset|etimedout|aborterror/.test(text)) return 'NETWORK_ERROR';
@@ -185,13 +139,28 @@ function classifyError(error: unknown, message: string, chain: Set<Error>): CliE
   return text.includes('http ') ? 'HTTP_ERROR' : 'COMMAND_FAILED';
 }
 
+/** The outermost recognized error determines the code; a nested HTTP cause adds detail. */
+export function classifyError(error: unknown) {
+  let code: CliErrorCode | undefined;
+  if (isCommanderError(error)) code = error.code === 'commander.unknownCommand' ? 'UNKNOWN_COMMAND' : 'INVALID_ARGUMENT';
+  let http: HttpRequestError | undefined;
+  const seen = new Set<Error>();
+  let current = error;
+  while (current instanceof Error && !seen.has(current)) {
+    seen.add(current);
+    code ??= structuredCode(current);
+    if (current instanceof HttpRequestError) http ??= current;
+    current = current.cause;
+  }
+  return { code: code ?? fallbackCode(toMessage(error)), ...(http && { reason: http.code, httpStatus: http.status }) };
+}
+
 function isJsonOutputRequested(argv: readonly string[] = process.argv.slice(2)): boolean {
   return argv.includes('--json') || argv.includes('--meta') || argv.includes('--media');
 }
 
 /** The next step depends on what failed; a command's own example only helps with argument mistakes. */
-function suggestRecovery(error: unknown, code: CliErrorCode, ctx: CommandErrorContext): string | undefined {
-  const sourceCode = error instanceof Error && 'code' in error ? error.code : undefined;
+function suggestRecovery(sourceCode: unknown, code: CliErrorCode, ctx: CommandErrorContext): string | undefined {
   if (sourceCode === 'CHALLENGE') {
     return '豆瓣要求安全验证，请暂停请求；可在浏览器中完成验证后再试，避免连续重试。';
   }
@@ -205,27 +174,27 @@ function suggestRecovery(error: unknown, code: CliErrorCode, ctx: CommandErrorCo
   return ctx.suggestion;
 }
 
-export function createErrorPayload(error: unknown, ctx: CommandErrorContext): CliErrorPayload {
-  const rawMessage = isCommanderError(error) ? translateCommanderMessage(toMessage(error)) : toMessage(error);
-  const chain = errorChain(error);
-  const http = [...chain].find(cause => cause instanceof HttpRequestError);
-  const code = classifyError(error, rawMessage, chain);
+export function describeCliError(error: unknown, ctx: CommandErrorContext) {
+  const { code, ...transport } = classifyError(error);
+  const rawMessage = isCommanderError(error) ? translateCommanderMessage(error.message) : toMessage(error);
   const target = ctx.target ? redactSensitiveArguments(ctx.target) : undefined;
-  const recovery = suggestRecovery(http ?? error, code, ctx);
+  const source = transport.reason ?? (error instanceof Error && 'code' in error ? error.code : undefined);
+  const recovery = suggestRecovery(source, code, ctx);
   const suggestion = recovery ? redactSensitiveArguments(recovery) : undefined;
   const matches = error instanceof AmbiguousMatchError ? error.matches : undefined;
   return {
-    ok: false,
-    error: {
-      code,
-      message: redactSensitiveArguments(rawMessage),
-      command: ctx.command,
-      ...(http && { reason: http.code, httpStatus: http.status }),
-      ...(target ? { target } : {}),
-      ...(suggestion ? { suggestion } : {}),
-      ...(matches && matches.length > 0 ? { matches } : {})
-    }
+    code,
+    message: redactSensitiveArguments(rawMessage),
+    command: ctx.command,
+    ...transport,
+    ...(target && { target }),
+    ...(suggestion && { suggestion }),
+    ...(matches?.length && { matches })
   };
+}
+
+export function createErrorPayload(error: unknown, ctx: CommandErrorContext) {
+  return { ok: false, error: describeCliError(error, ctx) };
 }
 
 function printCliError(error: unknown, ctx: CommandErrorContext): void {
@@ -255,7 +224,7 @@ export function printWarnings(warnings: readonly string[]): void {
 }
 
 export function withErrorHandler<T extends unknown[]>(
-  ctx: CommandErrorContext | ErrorContextFactory<T>,
+  ctx: CommandErrorContext | ((args: T, error: unknown) => CommandErrorContext),
   fn: (...args: T) => Promise<void>
 ): (...args: T) => Promise<void> {
   return async (...args: T) => {

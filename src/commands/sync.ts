@@ -8,7 +8,7 @@ import { ensureAuth } from '../auth/index.js';
 import { readLibrary } from '../storage/library.js';
 import { publishCheckpoint, secureAtomicWriteFile } from '../storage/secure-file.js';
 import { withSpinner } from '../ui/spinner.js';
-import { CliArgumentError, createErrorPayload, printWarnings, withErrorHandler } from '../utils/error.js';
+import { CliArgumentError, describeCliError, printWarnings, withErrorHandler } from '../utils/error.js';
 import { parseDelaySeconds } from '../utils/timing.js';
 
 function revision(file: string) {
@@ -97,7 +97,7 @@ function register(parent: Command, kind: CollectionKind) {
         }), !opts.json);
       } catch (error) {
         if (!canSave()) throw error;
-        const detail = createErrorPayload(error, { command }).error;
+        const detail = describeCliError(error, { command });
         warnings.push(detail.code === 'RATE_LIMITED' ? '豆瓣暂时限制了请求，请稍后再试'
           : [detail.message, detail.suggestion].filter(Boolean).join('；'));
         save(true);

@@ -8,7 +8,7 @@ import type { VerifiedAuthSession } from '../auth/index.js';
 import { subjectLabel } from '../ui/output.js';
 import { reviewRecords, type RecordDraft } from '../ui/record-editor.js';
 import { withSpinner } from '../ui/spinner.js';
-import { CliArgumentError, createErrorPayload } from '../utils/error.js';
+import { CliArgumentError, classifyError } from '../utils/error.js';
 import { finishReview, type ReviewOutput } from './review-output.js';
 import { sleep } from '../utils/timing.js';
 
@@ -75,7 +75,7 @@ export async function runReview(items: WriteItem[], kind: SubjectKind, operation
         return editSubjectRecord(kind, before.id, patch, auth.cookies, options);
       });
     } catch (error) {
-      finishReview(output, drafts, confirmed, index, createErrorPayload(error, { command: 'edit' }).error.code);
+      finishReview(output, drafts, confirmed, index, classifyError(error).code);
       const remaining = confirmed.slice(index + 1).map(draft => draft.before.id);
       console.error(`已停止。请核对 ${label}；已完成 ${index} 条${remaining.length ? `，未尝试：${remaining.join('、')}` : ''}`);
       throw error;

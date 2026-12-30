@@ -4,7 +4,7 @@ import { isRecord, STALE_SESSION_WARNING } from '../api/common.js';
 import { searchSubjects, type SearchReadOptions, type SubjectSearchResult } from '../api/search.js';
 import type { SubjectKind } from '../api/subject.js';
 import { getOptionalSessionCookies } from '../auth/index.js';
-import { CliArgumentError, createErrorPayload, withErrorHandler } from '../utils/error.js';
+import { CliArgumentError, describeCliError, withErrorHandler } from '../utils/error.js';
 import { parseDelaySeconds, sleep } from '../utils/timing.js';
 import { readJsonArray } from './json-input.js';
 import { bookIsbn, subjectLinkId } from './resolve.js';
@@ -106,7 +106,7 @@ async function resolveBatch(kind: SubjectKind, queries: Query[], delay: number) 
           result = { hits, warnings, hasMore: session.page.nextStart != null };
         }
       } catch (error) {
-        const detail = createErrorPayload(error, { command: kind === 'book' ? 'book resolve' : 'resolve' }).error;
+        const detail = describeCliError(error, { command: kind === 'book' ? 'book resolve' : 'resolve' });
         // A missing edition is a normal lookup result, not a failed batch.
         if (isbn && detail.code === 'NOT_FOUND') result = { hits: [], warnings };
         else {

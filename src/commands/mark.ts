@@ -16,7 +16,7 @@ import { readEditFile, STATUS_KEYS } from './edit-file.js';
 import { describeRecord } from '../ui/record-editor.js';
 import { commentPatch, nextDelayMs, runReview, type Operation, type WriteItem, type WriteTarget } from './record-review.js';
 import { withSpinner } from '../ui/spinner.js';
-import { CliArgumentError, createErrorPayload, withErrorHandler } from '../utils/error.js';
+import { CliArgumentError, describeCliError, withErrorHandler } from '../utils/error.js';
 import { validateReviewOutput, type ReviewOutput } from './review-output.js';
 import { formatResolvedLabel, parseSubjectRef, resolveSubject, resolveSubjectId } from './resolve.js';
 import { parseDelaySeconds, sleep } from '../utils/timing.js';
@@ -141,7 +141,7 @@ async function runWrites(items: WriteItem[], opts: WriteOptions, profile: KindPr
       results.push({ ...item.ref, id: change.after.id, title, ok: true, ...change });
       if (!opts.json) console.log(`✓ ${subjectLabel(change.after.id, title)} ${describeChange(change)}`);
     } catch (error) {
-      const { code, message } = createErrorPayload(error, { command: profile.prefix + 'record' }).error;
+      const { code, message } = describeCliError(error, { command: profile.prefix + 'record' });
       results.push({ ...item.ref, ok: false, error: message, code });
       if (!opts.json) console.error(`✗ ${name}: ${message}`);
       if (code === 'RATE_LIMITED' || code === 'AUTH_REQUIRED' || (error instanceof Error && 'code' in error && error.code === 'CHALLENGE')) {
