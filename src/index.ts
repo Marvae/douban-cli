@@ -2,6 +2,7 @@
 import { Command, Help } from 'commander';
 import { createRequire } from 'node:module';
 import { registerBookCommands } from './commands/book.js';
+import { registerAgentCommands } from './commands/agent.js';
 
 import { registerListCommands } from './commands/list.js';
 import { registerMovieCommands } from './commands/movie.js';
@@ -49,6 +50,7 @@ registerMarkCommands(program, bookCommand);
 registerExportCommands(program, bookCommand);
 registerSocialCommands(program);
 registerDoctorCommand(program);
+registerAgentCommands(program, bookCommand);
 
 const defaultHelp = new Help();
 program.configureHelp({

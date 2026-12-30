@@ -1,0 +1,147 @@
+import { Command, Help } from 'commander';
+import { resolveBookIdByIsbn, parseIsbn } from '../api/book.js';
+import { isRecord, STALE_SESSION_WARNING, type SessionReadOptions } from '../api/common.js';
+import { searchSubjects, type SubjectSearchResult } from '../api/search.js';
+import type { SubjectKind } from '../api/subject.js';
+import { getOptionalSessionCookies } from '../auth/index.js';
+import { CliArgumentError, createErrorPayload, withErrorHandler } from '../utils/error.js';
+import { parseDelaySeconds, sleep } from '../utils/timing.js';
+import { readJsonArray } from './json-input.js';
+
+interface Query {
+  title: string;
+  year?: string;
+  type?: string;
+}
+
+function parseQuery(value: unknown, kind: SubjectKind): Query {
+  const row = typeof value === 'string' ? { title: value } : value;
+  if (!isRecord(row) || typeof row.title !== 'string' || !row.title.trim()
+    || Object.keys(row).some(key => !['title', 'year', 'type'].includes(key))) {
+    throw new CliArgumentError('输入须为名称字符串或 {title, year?, type?} 对象');
+  }
+  const { year, type } = row;
+  if (year !== undefined && ((typeof year !== 'string' && typeof year !== 'number') || !/^\d{4}$/.test(String(year)))) throw new CliArgumentError('year 必须是四位年份');
+  if (type !== undefined && type !== kind && !(kind === 'movie' && type === 'tv')) throw new CliArgumentError('type 与条目类型不符');
+  return { title: row.title.trim(), ...(year !== undefined && { year: String(year) }), ...(typeof type === 'string' && { type }) };
+}
+
+function rank(query: Query, hits: SubjectSearchResult[]) {
+  // Always keep the first suggestions: a near match may be the intended title,
+  // even when other works have exactly the spelling the user supplied.
+  const wanted = query.title.toLowerCase();
+  const matches = hits.map(({ id, title, type, year, subtitle, rating }) => ({
+    id, title, type, year, subtitle, rating,
+    exact: title.toLowerCase() === wanted
+      && (!query.year || (year ?? (type === 'book' ? subtitle.match(/\b\d{4}\b/)?.[0] : undefined)) === query.year)
+      && (!query.type || type === query.type)
+  }));
+  const exact = matches.filter(hit => hit.exact);
+  const status = !matches.length ? 'not_found' : exact.length > 1 ? 'ambiguous' : exact.length === 1 ? 'matched' : 'near';
+  return { status, ...(status === 'matched' && { id: exact[0].id }), matches: matches.filter((hit, i) => hit.exact || i < 3) };
+}
+
+async function resolveBatch(kind: SubjectKind, queries: Query[], delay: number) {
+  const cache = new Map<string, { hits: SubjectSearchResult[]; warnings: string[]; isbnId?: string }>();
+  const items = [];
+  let stopped = false;
+  let partial = false;
+  // ISBN-only batches never need a login. Reuse the same search context so
+  // an expired session falls back to anonymous access just once per batch.
+  let session: SessionReadOptions | undefined;
+  for (const query of queries) {
+    const isbn = kind === 'book' ? parseIsbn(query.title) : null;
+    const key = isbn ?? query.title.toLowerCase();
+    let result = cache.get(key);
+    if (!result && stopped) {
+      items.push({ query, status: 'not_attempted' });
+      continue;
+    }
+    if (!result) {
+      if (cache.size && delay) await sleep(delay);
+      const warnings: string[] = [];
+      try {
+        if (isbn) result = { isbnId: await resolveBookIdByIsbn(isbn), hits: [], warnings };
+        else {
+          session ??= { cookies: await getOptionalSessionCookies() };
+          session.warnings = warnings;
+          const hits = await searchSubjects(kind, query.title, 0, 10, session);
+          result = { hits, warnings };
+        }
+      } catch (error) {
+        const detail = createErrorPayload(error, { command: kind === 'book' ? 'book resolve' : 'resolve' }).error;
+        // A missing edition is a normal lookup result, not a failed batch.
+        if (isbn && detail.code === 'NOT_FOUND') result = { hits: [], warnings };
+        else {
+          items.push({ query, status: 'error', error: detail });
+          stopped = true;
+          partial = true;
+          continue;
+        }
+      }
+      cache.set(key, result);
+    }
+    const match = result.isbnId ? { status: 'isbn', id: result.isbnId, matches: [] } : rank(query, result.hits);
+    if (result.warnings.length) {
+      partial = true;
+      if (result.warnings.some(warning => warning !== STALE_SESSION_WARNING)) stopped = true;
+      if (match.status === 'matched') { match.status = 'incomplete'; delete match.id; }
+    }
+    items.push({ query, ...match, warnings: result.warnings });
+  }
+  return { kind, partial, items };
+}
+
+function addResolve(parent: Command, kind: SubjectKind) {
+  const command = kind === 'book' ? 'book resolve' : 'resolve';
+  parent.command('resolve [titles...]')
+    .helpGroup(kind === 'book' ? '图书:' : '电影:')
+    .description('批量核对名称和候选 ID（只读，不自动选择同名或近似条目）')
+    .option('--file <path>', 'JSON 数组，元素为名称或 {title, year?, type?}；- 从标准输入读取')
+    .option('--delay <seconds>', '不同查询的间隔（秒）', '3')
+    .option('--json', '按输入顺序输出匹配状态和候选项')
+    .action(withErrorHandler({ command }, async (titles: string[], opts) => {
+      if (opts.file !== undefined && titles.length) throw new CliArgumentError('名称与 --file 不能同时使用');
+      const input = opts.file === undefined ? titles : readJsonArray(opts.file);
+      if (!input.length || input.length > 20) throw new CliArgumentError('一次请提供 1–20 个名称');
+      const result = await resolveBatch(kind, input.map(value => parseQuery(value, kind)), parseDelaySeconds(opts.delay) * 1000);
+      if (opts.json) console.log(JSON.stringify(result));
+      else for (const item of result.items) {
+        console.log(`${item.query.title} · ${item.status}${'id' in item && item.id ? ` · ${item.id}` : ''}`);
+        if ('matches' in item) for (const hit of item.matches) console.log(`  ${hit.id}  ${hit.title}  ${hit.year ?? ''} ${hit.subtitle}`);
+        if ('error' in item && item.error) console.error(item.error.message);
+        if ('warnings' in item) for (const warning of item.warnings) console.error(`⚠️ ${warning}`);
+      }
+      if (result.partial) process.exitCode = 2;
+    }));
+}
+
+export function registerAgentCommands(program: Command, book: Command): void {
+  addResolve(program, 'movie');
+  addResolve(book, 'book');
+  program.command('capabilities [path...]')
+    .helpGroup('工具:')
+    .description('离线列出当前 CLI 的命令和参数，例如 capabilities book resolve --json')
+    .option('--json', '以 JSON 输出')
+    .action(withErrorHandler({ command: 'capabilities' }, async (path: string[], opts) => {
+      const commands = new Map<string, Command>();
+      const help = new Help();
+      for (const cmd of help.visibleCommands(program)) {
+        if (cmd === book) {
+          for (const child of help.visibleCommands(book)) commands.set(`book ${child.name()}`, child);
+        } else commands.set(cmd.name(), cmd);
+      }
+      const name = path.join(' ');
+      const selected = commands.get(name);
+      if (name && !selected) throw new CliArgumentError(`未知命令：${name}`);
+      if (!opts.json) {
+        console.log(selected ? selected.helpInformation() : [...commands.keys()].join('\n'));
+        return;
+      }
+      const info = selected ? {
+        command: name, usage: selected.usage(), description: selected.description(),
+        options: selected.options.map(option => ({ flags: option.flags, required: option.mandatory, description: option.description }))
+      } : { commands: Object.fromEntries([...commands].map(([key, cmd]) => [key, cmd.options.map(opt => opt.long)])) };
+      console.log(JSON.stringify({ version: program.version(), ...info }));
+    }));
+}

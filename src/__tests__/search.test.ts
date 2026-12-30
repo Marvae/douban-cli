@@ -1,8 +1,12 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { Command } from 'commander';
+import { registerAgentCommands } from '../commands/agent.ts';
 import { parseIsbn, resolveBookIdByIsbn, searchBooks } from '../api/book.ts';
 import { HttpRequestError } from '../api/http/errors.ts';
 import { searchMovies } from '../api/search.ts';
 import { withErrorHandler } from '../utils/error.ts';
+
+vi.mock('../auth/index.js', () => ({ getOptionalSessionCookies: async () => undefined }));
 
 const originalArgv = process.argv;
 
@@ -87,6 +91,29 @@ describe('search', () => {
     const results = await searchMovies('测试', 0, 2, { page });
     expect(results.map(hit => hit.id)).toEqual(['1', '2']);
     expect(page).toEqual({ total: 5, nextStart: 3 });
+  });
+
+  it('reuses repeated titles, preserves near matches, and stops a batch at a rate limit', async () => {
+    const fetchMock = vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(searchResponse([
+        { id: '11', title: '晴天', type: 'tv' },
+        { id: '12', title: '青天', type: 'movie' },
+        { id: '13', title: '青天', type: 'movie' }
+      ]))
+      .mockResolvedValueOnce(new Response('busy', { status: 429, headers: { 'Retry-After': '120' } }));
+    vi.stubGlobal('fetch', fetchMock);
+    const stdout = vi.spyOn(console, 'log').mockImplementation(() => undefined);
+    const program = new Command();
+    registerAgentCommands(program, program.command('book'));
+    await program.parseAsync(['node', 'douban', 'resolve', '青天', '青天', '限流', '未查询', '--delay', '0', '--json']);
+    const { partial, items } = JSON.parse(String(stdout.mock.calls[0]?.[0]));
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(items.map((item: { status: string }) => item.status)).toEqual(['ambiguous', 'ambiguous', 'error', 'not_attempted']);
+    expect(items[0]).not.toHaveProperty('id');
+    expect(items[0].matches[0].title).toBe('晴天');
+    expect(items[2].error.code).toBe('RATE_LIMITED');
+    expect(partial).toBe(true);
+    expect(process.exitCode).toBe(2);
   });
 
   it('maps book results to book list items', async () => {

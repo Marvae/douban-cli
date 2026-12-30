@@ -242,7 +242,7 @@ function suggestRecovery(error: unknown, code: CliErrorCode, ctx: CommandErrorCo
   return ctx.suggestion;
 }
 
-function createErrorPayload(error: unknown, ctx: CommandErrorContext): CliErrorPayload {
+export function createErrorPayload(error: unknown, ctx: CommandErrorContext): CliErrorPayload {
   const rawMessage = isCommanderError(error) ? translateCommanderMessage(toMessage(error)) : toMessage(error);
   const code = classifyError(error, rawMessage);
   const target = ctx.target ? redactSensitiveArguments(ctx.target) : undefined;
