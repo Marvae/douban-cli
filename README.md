@@ -69,8 +69,6 @@ douban book export -o books.csv # 备份书单
 - [登录、标记与备份](docs/account.md)：账号切换、私密短评、批量操作
 - [脚本和 Agent](docs/scripting.md)：匹配版本、翻页、处理不完整结果和限流
 
-## 开发与反馈
+## 反馈与贡献
 
-`npm ci` 后运行 `npm run verify`。贡献约定见 [AGENTS.md](AGENTS.md)。[MIT License](LICENSE)。
-
-觉得好用，欢迎点个 Star。遇到问题可以[提 Issue](https://github.com/Marvae/douban-cli/issues/new)。
+有什么想在豆瓣上做、但现在还不方便的事？欢迎[开个 Issue 聊聊](https://github.com/Marvae/douban-cli/issues/new)，不写代码也可以。想动手改一改，看看[贡献指南](CONTRIBUTING.md)。
