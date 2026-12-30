@@ -89,8 +89,12 @@ export async function getSchedule(series: Series) {
   const season = Number(first[0].season);
   const slots = new Map<string, Airing>();
   const undated: number[] = [];
+  const numbers = new Set<number>();
+  let highest = 0;
   for (const ep of episodes) {
-    if (!isRecord(ep) || ep.season !== season || typeof ep.number !== 'number' || !Number.isInteger(ep.number) || ep.number < 1) continue;
+    if (!isRecord(ep) || ep.season !== season || typeof ep.number !== 'number' || !Number.isSafeInteger(ep.number) || ep.number < 1) continue;
+    numbers.add(ep.number);
+    highest = Math.max(highest, ep.number);
     const timestamp = typeof ep.airstamp === 'string' ? Date.parse(ep.airstamp) : NaN;
     if (!Number.isFinite(timestamp)) {
       undated.push(ep.number);
@@ -108,6 +112,8 @@ export async function getSchedule(series: Series) {
   const platform = isRecord(channel) ? cleanText(channel.name) : '';
   return {
     season, platform: platform === 'Tencent QQ' ? '腾讯视频' : platform,
-    source: `https://www.tvmaze.com/shows/${id}`, airings, undated
+    source: `https://www.tvmaze.com/shows/${id}`, airings, undated,
+    // Future episodes may not be listed yet. Only count holes inside the known range.
+    gaps: highest - numbers.size
   };
 }

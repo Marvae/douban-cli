@@ -16,7 +16,7 @@ afterEach(() => {
   process.exitCode = undefined;
 });
 
-async function run(premiere: string, secondTime: string | null = '2024-12-30T13:00:00Z') {
+async function run(premiere: string, secondTime: string | null = '2024-12-30T13:00:00Z', omit?: number) {
   const show = { id: 7, name: 'Example', network: { name: 'TV', country: { code: 'KR' } } };
   const fetchMock = vi.fn<typeof fetch>()
     .mockResolvedValueOnce(Response.json({ id: '123', title: '示例剧', type: 'tv', countries: ['韩国'],
@@ -27,7 +27,7 @@ async function run(premiere: string, secondTime: string | null = '2024-12-30T13:
       { season: 2, number: 1, airdate: '2024-12-30', airstamp: '2024-12-30T13:00:00Z' },
       { season: 2, number: 2, airdate: '2024-12-30', airstamp: secondTime },
       { season: 2, number: 3, airdate: '2025-01-01', airstamp: '2024-12-31T16:30:00Z' }
-    ] } }));
+    ].filter(ep => ep.number !== omit) } }));
   vi.stubGlobal('fetch', fetchMock);
   const stdout = vi.spyOn(console, 'log').mockImplementation(() => undefined);
   vi.spyOn(console, 'error').mockImplementation(() => undefined);
@@ -56,6 +56,20 @@ it('keeps dated episodes but marks a missing time as incomplete even when the fi
   expect(data.items[0].airings.map((slot: { episodes: number[] }) => slot.episodes)).toEqual([[1], [3]]);
   expect(data.items[0].final_date).toBeUndefined();
   expect(process.exitCode).toBe(2);
+});
+
+it('flags an internal gap but not an unlisted future tail', async () => {
+  const { data } = await run('2024-12-30', undefined, 2);
+  expect(data.partial).toBe(true);
+  expect(data.items[0].airings).toHaveLength(2);
+  expect(data.items[0].final_date).toBeUndefined();
+  expect(process.exitCode).toBe(2);
+});
+
+it('does not infer gaps beyond the last announced episode', async () => {
+  const { data } = await run('2024-12-30', undefined, 3);
+  expect(data.partial).toBe(false);
+  expect(data.items[0].final_date).toBeUndefined();
 });
 
 it('keeps Douban progress but withholds the schedule when the season premiere does not match', async () => {

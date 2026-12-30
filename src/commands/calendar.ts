@@ -70,7 +70,7 @@ export function registerCalendarCommand(program: Command): void {
     .option('-n, --limit <n>', '在看条数（最多 10）', '5')
     .option('--from <date>', '起始日 YYYY-MM-DD，默认今天')
     .option('--days <n>', '天数（最多 14）', '7')
-    .option('--json', '以 JSON 输出')
+    .option('--json', '以 JSON 输出；集号不连续或缺少时间时标记 partial，退出码 2')
     .action(withErrorHandler({ command: 'calendar', suggestion: '可用 douban calendar <剧集ID> 或 douban calendar --watching' }, async (subjects: string[], opts) => {
       if (Boolean(opts.watching) === Boolean(subjects.length)) throw new CliArgumentError('请提供剧名、条目链接或 ID，或单独使用 --watching');
       if (subjects.length > 10) throw new CliArgumentError('一次最多查询 10 部剧');
@@ -104,13 +104,12 @@ export function registerCalendarCommand(program: Command): void {
           const { title, url, episodes_count, episodes_info, premiere } = series;
           const item: CalendarItem = { id, title, url, episodes_count, episodes_info, premiere, airings: [] };
           items.push(item);
-          const { airings, undated, ...schedule } = await withSpinner(`正在查询《${title}》排期…`, () => getSchedule(series), !opts.json);
+          const { airings, undated, gaps, ...schedule } = await withSpinner(`正在查询《${title}》排期…`, () => getSchedule(series), !opts.json);
           Object.assign(item, schedule);
           item.airings = airings.filter(slot => dates.includes(slot.date));
-          if (undated.length) {
-            warnings.push(`《${title}》第 ${undated.join('、')} 集缺少播出时间，排期可能不完整`);
-            continue;
-          }
+          if (gaps) warnings.push(`《${title}》已公布的集号中缺少 ${gaps} 集，排期可能不完整`);
+          if (undated.length) warnings.push(`《${title}》第 ${undated.join('、')} 集缺少播出时间，排期可能不完整`);
+          if (gaps || undated.length) continue;
           item.regular_slot = regularSlot(airings);
           const last = airings.at(-1)!;
           if (episodes_count && last.episodes.includes(episodes_count) && `${last.date} ${last.time}` <= now) item.final_date = last.date;
