@@ -3,7 +3,6 @@ import { Command, Help } from 'commander';
 import { createRequire } from 'node:module';
 import { registerBookCommands } from './commands/book.js';
 import { registerAgentCommands } from './commands/agent.js';
-
 import { registerListCommands } from './commands/list.js';
 import { registerMovieCommands } from './commands/movie.js';
 import { registerCollectionCommands } from './commands/collection.js';
@@ -15,6 +14,7 @@ import { registerSocialCommands } from './commands/social.js';
 import { registerDoctorCommand } from './commands/doctor.js';
 import { printWelcome } from './commands/welcome.js';
 import { handleProgramError } from './utils/error.js';
+import { ACCOUNT_WRITE_GROUP } from './ui/output.js';
 
 const [nodeMajor = 0, nodeMinor = 0] = process.versions.node.split('.').map(Number);
 if (nodeMajor < 22 || (nodeMajor === 22 && nodeMinor < 13)) {
@@ -60,7 +60,7 @@ program.configureHelp({
     // List `book` subcommands at the root. Book writes follow the movie writes
     // (which end with `unmark`) so 写入操作 reads movie, book, then reviews and follows.
     const bookCommands = defaultHelp.visibleCommands(bookCommand).filter((sub) => sub.name() !== 'help');
-    const bookWrites = bookCommands.filter((sub) => sub.helpGroup() === '写入操作:');
+    const bookWrites = bookCommands.filter((sub) => sub.helpGroup() === ACCOUNT_WRITE_GROUP);
     const flattened = visibleCommands.flatMap((sub) => (
       sub === bookCommand ? bookCommands.filter((bookSub) => !bookWrites.includes(bookSub)) : [sub]
     ));

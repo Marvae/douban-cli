@@ -167,6 +167,13 @@ assert.equal(batch.stderr, '');
 const { items } = JSON.parse(batch.stdout);
 assert.deepEqual(items.map(row => [row.status, row.id]), [['ambiguous', undefined], ['matched', '2']]);
 
+const capabilities = JSON.parse(run('capabilities', '--json').stdout);
+for (const name of ['rate', 'book unmark', 'edit', 'review', 'follow']) {
+  assert.ok(capabilities.accountWrites.includes(name), `Missing account write: ${name}`);
+}
+assert.ok(!capabilities.accountWrites.includes('record'));
+assert.ok(!capabilities.commands['book hot']);
+
 const pipedEdit = runCli(['edit', '--file', '-', '--json'], {
   input: '[{"id":"123","status":"watched"}]'
 });

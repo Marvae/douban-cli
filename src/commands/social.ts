@@ -3,6 +3,7 @@ import { Command } from 'commander';
 import { createReview, followUser, unfollowUser } from '../api/mutations.js';
 import { ensureAuth } from '../auth/index.js';
 import { withSpinner } from '../ui/spinner.js';
+import { ACCOUNT_WRITE_GROUP } from '../ui/output.js';
 import { CliArgumentError, withErrorHandler } from '../utils/error.js';
 import { isNumericId } from '../utils/parsing.js';
 import { parseDelaySeconds, sleep } from '../utils/timing.js';
@@ -10,7 +11,7 @@ import { parseDelaySeconds, sleep } from '../utils/timing.js';
 export function registerSocialCommands(program: Command): void {
   program
     .command('review <movieId> <title> [content]')
-    .helpGroup('写入操作:')
+    .helpGroup(ACCOUNT_WRITE_GROUP)
     .description('发布电影长评 [需登录]')
     .option('--file <path>', '从文件读取长评内容')
     .option('--json', '以 JSON 输出')
@@ -41,7 +42,7 @@ export function registerSocialCommands(program: Command): void {
     ['unfollow', '取消关注', unfollowUser]
   ] as const) {
     program.command(`${command} <userId>`)
-      .helpGroup('写入操作:')
+      .helpGroup(ACCOUNT_WRITE_GROUP)
       .description(`${label}用户 [需登录]`)
       .option('--delay <seconds>', '请求前延迟（秒）', '0')
       .option('--json', '以 JSON 输出')

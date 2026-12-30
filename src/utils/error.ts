@@ -231,9 +231,7 @@ function suggestRecovery(error: unknown, code: CliErrorCode, ctx: CommandErrorCo
   // Telling a failed login to run login again would go in circles.
   if (code === 'AUTH_REQUIRED' && ctx.command !== 'login') return '运行 douban login，复用浏览器里已登录的豆瓣';
   if (code === 'NETWORK_ERROR') return '检查网络连接后重试';
-  if (code === 'AMBIGUOUS' && error instanceof AmbiguousMatchError && error.matches[0]) {
-    return `改用 ID 再查：${error.matches[0].id}`;
-  }
+  if (code === 'AMBIGUOUS') return '请先确认候选条目，再用对应的 ID 或 ISBN 继续';
   return ctx.suggestion;
 }
 
@@ -304,7 +302,8 @@ export function handleProgramError(error: unknown): void {
   }
 
   const path = typedCommandPath();
-  let suggestion = `运行 douban ${path.join(' ')} --help 查看用法`;
+  let suggestion = path.length ? `运行 douban ${path.join(' ')} --help 查看用法` : '运行 douban --help 查看用法';
+  if (process.argv[2] === '--json') suggestion = '请把 --json 放在命令后面，例如 douban search 沙丘 --json';
   if (isCommanderError(error) && error.code === 'commander.unknownCommand') {
     const word = path[path.length - 1] ?? '';
     const parent = path.length > 1 ? 'douban book' : 'douban';

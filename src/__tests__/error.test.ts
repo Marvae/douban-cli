@@ -218,7 +218,7 @@ describe('utils/error', () => {
         code: 'AMBIGUOUS',
         message: '《三体》有 2 个版本，请指定其中一个',
         command: 'book info',
-        suggestion: '改用 ID 再查：2567698',
+        suggestion: expect.not.stringMatching(/2567698|6414884/),
         matches: [
           { id: '2567698', title: '三体', rating: '8.8', meta: '重庆出版社 / 2008' },
           { id: '6414884', title: '三体', rating: '9.1' }

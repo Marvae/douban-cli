@@ -19,7 +19,7 @@ import { CliArgumentError, createErrorPayload, withErrorHandler } from '../utils
 import { validateReviewOutput, type ReviewOutput } from './review-output.js';
 import { formatResolvedLabel, parseSubjectRef, resolveSubject, resolveSubjectId } from './resolve.js';
 import { parseDelaySeconds, sleep } from '../utils/timing.js';
-import { formatStars, STATUS_LABELS, subjectLabel } from '../ui/output.js';
+import { ACCOUNT_WRITE_GROUP, formatStars, STATUS_LABELS, subjectLabel } from '../ui/output.js';
 
 type Status = Exclude<SubjectInterest, 'none'>;
 
@@ -176,7 +176,7 @@ function registerKindCommands(parent: Command, profile: KindProfile): void {
   // Writes take what the matching reads take: an ID or title, and an ISBN for books.
   const subjectArg = kind === 'book' ? 'query' : 'id-or-title';
   const missing = `请提供${noun}（ID${kind === 'book' ? '、ISBN' : ''}或名称）或使用 --file`;
-  const group = (command: Command) => command.helpGroup('写入操作:');
+  const group = (command: Command) => command.helpGroup(ACCOUNT_WRITE_GROUP);
   const statusHelp = statusFlags.map(({ flag }) => flag).join(' / ');
 
   const edit = group(parent.command(`edit [${subjectArg}]`))

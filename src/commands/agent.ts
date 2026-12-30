@@ -7,6 +7,8 @@ import { getOptionalSessionCookies } from '../auth/index.js';
 import { CliArgumentError, createErrorPayload, withErrorHandler } from '../utils/error.js';
 import { parseDelaySeconds, sleep } from '../utils/timing.js';
 import { readJsonArray } from './json-input.js';
+import { STATUS_KEYS } from './edit-file.js';
+import { ACCOUNT_WRITE_GROUP } from '../ui/output.js';
 
 interface Query {
   title: string;
@@ -121,27 +123,36 @@ export function registerAgentCommands(program: Command, book: Command): void {
   addResolve(book, 'book');
   program.command('capabilities [path...]')
     .helpGroup('工具:')
-    .description('离线列出当前 CLI 的命令和参数，例如 capabilities book resolve --json')
+    .description('离线查看命令、参数和账号写入操作，例如 capabilities book edit --json')
     .option('--json', '以 JSON 输出')
     .action(withErrorHandler({ command: 'capabilities' }, async (path: string[], opts) => {
-      const commands = new Map<string, Command>();
       const help = new Help();
-      for (const cmd of help.visibleCommands(program)) {
-        if (cmd === book) {
-          for (const child of help.visibleCommands(book)) commands.set(`book ${child.name()}`, child);
-        } else commands.set(cmd.name(), cmd);
-      }
-      const name = path.join(' ');
-      const selected = commands.get(name);
-      if (name && !selected) throw new CliArgumentError(`未知命令：${name}`);
-      if (!opts.json) {
-        console.log(selected ? selected.helpInformation() : [...commands.keys()].join('\n'));
+      const bookOnly = path[0] === 'book';
+      const commands = bookOnly ? help.visibleCommands(book) : help.visibleCommands(program).flatMap(cmd =>
+        cmd === book ? help.visibleCommands(book) : [cmd]);
+      const name = (cmd: Command) => (cmd.parent === book ? 'book ' : '') + cmd.name();
+      const writes = (cmd: Command) => cmd.helpGroup() === ACCOUNT_WRITE_GROUP;
+      const version = program.version();
+      if (path.length === (bookOnly ? 1 : 0)) {
+        console.log(opts.json ? JSON.stringify({
+          version, commands: Object.fromEntries(commands.map(cmd => [name(cmd), cmd.options.map(opt => opt.long)])),
+          accountWrites: commands.filter(writes).map(name)
+        }) : commands.map(name).join('\n'));
         return;
       }
-      const info = selected ? {
-        command: name, usage: selected.usage(), description: selected.description(),
-        options: selected.options.map(option => ({ flags: option.flags, required: option.mandatory, description: option.description }))
-      } : { commands: Object.fromEntries([...commands].map(([key, cmd]) => [key, cmd.options.map(opt => opt.long)])) };
-      console.log(JSON.stringify({ version: program.version(), ...info }));
+      const key = path.join(' ');
+      const selected = commands.find(cmd => name(cmd) === key || cmd.aliases().some(alias =>
+        (cmd.parent === book ? 'book ' : '') + alias === key));
+      if (!selected) throw new CliArgumentError(`未知命令：${key}`);
+      if (!opts.json) return void console.log(selected.helpInformation());
+      console.log(JSON.stringify({
+        version, command: name(selected), accountWrite: writes(selected), usage: selected.usage(), description: selected.description(),
+        arguments: selected.registeredArguments.map(arg => ({ name: arg.name(), required: arg.required, variadic: arg.variadic })),
+        options: selected.options.map(option => ({
+          flags: option.flags, required: option.mandatory, description: option.description,
+          value: option.required ? 'required' : option.optional ? 'optional' : 'none'
+        })),
+        ...(selected.name() === 'edit' && { draftStatuses: Object.values(STATUS_KEYS[bookOnly ? 'book' : 'movie']) })
+      }));
     }));
 }

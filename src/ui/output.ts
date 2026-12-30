@@ -4,6 +4,9 @@ import { getDisplayWidth, padDisplayEnd, truncateDisplay } from './text.js';
 
 // Terminal presentation shared by every command. JSON output does not use it.
 
+// Shared by command registration, root help and machine-readable discovery.
+export const ACCOUNT_WRITE_GROUP = '写入操作:';
+
 /** Chinese names of Douban's statuses for movies and books. */
 export const STATUS_LABELS: Record<SubjectKind, Record<'wish' | 'do' | 'collect' | 'none', string>> = {
   movie: { wish: '想看', do: '在看', collect: '看过', none: '未标记' },
