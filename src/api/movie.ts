@@ -50,6 +50,7 @@ export interface MovieDetail extends PartialRead {
   cover: string;
   trailers: Array<{ title: string; url: string }>;
   rating: string;
+  rating_count?: number;
   /** Why there is no rating, such as 暂无评分 or 尚未上映; empty when rated. */
   rating_note: string;
   directors: string[];
@@ -86,7 +87,7 @@ interface MobileMovieResponse {
   year?: string | number;
   original_title?: string;
   intro?: string;
-  rating?: { value?: number };
+  rating?: { value?: number; count?: number };
   null_rating_reason?: unknown;
   cover_url?: unknown;
   pic?: unknown;
@@ -184,6 +185,7 @@ export async function getMovieDetail(id: string, { media = false } = {}): Promis
   if (!title) throw new ResponseSchemaError('电影详情接口未返回标题', url);
 
   const rating = data.rating?.value;
+  const votes = data.rating?.count;
   const detail: MovieDetail = {
     id: movieId,
     title,
@@ -199,6 +201,7 @@ export async function getMovieDetail(id: string, { media = false } = {}): Promis
     }) : [],
     // Douban reports unrated titles as 0.
     rating: typeof rating === 'number' && rating > 0 ? rating.toFixed(1) : '-',
+    rating_count: typeof votes === 'number' && Number.isSafeInteger(votes) && votes >= 0 ? votes : undefined,
     rating_note: !(typeof rating === 'number' && rating > 0) && typeof data.null_rating_reason === 'string'
       ? cleanText(data.null_rating_reason)
       : '',

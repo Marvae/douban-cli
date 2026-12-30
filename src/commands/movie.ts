@@ -291,7 +291,7 @@ export function registerMovieCommands(program: Command): void {
   program
     .command('movie <id-or-title>')
     .helpGroup('电影:')
-    .description('按 ID、豆瓣链接或片名查详情、演员、预告和相似推荐；剧集加 --episode 看单集')
+    .description('按 ID、豆瓣链接或片名查评分、评价人数、演员、预告和相似推荐；剧集加 --episode 看单集')
     .addHelpText('after', '\n四位数字按片名查询，其他纯数字片名用 title:数字，指定条目用 id:数字。')
     .option('--episode <n>', '剧集的第 n 集：本集名称、播放时间、剧情简介；登录后含本集原名')
     .addOption(new Option('--media', '以 JSON 输出，给相似推荐附上海报和主创摘要').implies({ json: true }).conflicts('episode'))
@@ -344,7 +344,9 @@ export function registerMovieCommands(program: Command): void {
         const kind = detail.type === 'tv' ? '📺' : '🎬';
         console.log(`\n${kind} ${detail.title}${titleSuffix}${originalTitle}${detail.type === 'tv' ? ' · 剧集' : ''}`);
         console.log(`ID: ${detail.id}`);
-        console.log(`评分: ${detail.rating || '-'}${detail.rating === '-' && detail.rating_note ? `（${detail.rating_note}）` : ''}`);
+        const votes = detail.rating_count === undefined ? '' : `${compactNumber(detail.rating_count)}人评价`;
+        const note = [detail.rating_note, votes].filter(Boolean).join('，');
+        console.log(`评分: ${detail.rating}${note ? `（${note}）` : ''}`);
         console.log(`类型: ${formatDetailList(detail.genres)}`);
         console.log(`国家: ${formatDetailList(detail.countries)}`);
         console.log(`时长: ${formatDetailList(detail.durations)}`);
