@@ -38,6 +38,10 @@ export function partialRead(warnings: string[]): PartialRead {
   return warnings.length ? { partial: true, warnings } : {};
 }
 
+export function isReadBlocked(error: unknown): boolean {
+  return error instanceof HttpRequestError && (error.status === 429 || error.code === 'CHALLENGE');
+}
+
 export function readWarning(source: string, error: unknown): string {
   if (error instanceof HttpRequestError) {
     if (error.code === 'CHALLENGE') return `${source}：豆瓣要求安全验证，请稍后再试`;

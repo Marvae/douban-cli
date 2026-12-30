@@ -1,6 +1,7 @@
 import { existsSync, statSync } from 'node:fs';
 import { Command } from 'commander';
 import { getCurrentUserProfile } from '../api/account.js';
+import { isReadBlocked } from '../api/common.js';
 import { getNowShowing } from '../api/movie.js';
 import { searchMovies } from '../api/search.js';
 import { detectAuthSession, sessionExpiry } from '../auth/index.js';
@@ -23,18 +24,6 @@ function permissionCheck(name: string, file: string): Check {
     : { name, status: 'ok', detail: file };
 }
 
-async function probe(name: string, run: () => Promise<string>): Promise<Check> {
-  try {
-    return { name, status: 'ok', detail: await run() };
-  } catch (error) {
-    const code = error instanceof Error && 'code' in error ? String(error.code) : '';
-    const message = error instanceof Error ? error.message : String(error);
-    // Throttling and verification pass with time; they are not a broken setup.
-    const temporary = code === 'CHALLENGE' || (error instanceof Error && 'status' in error && error.status === 429);
-    return { name, status: temporary ? 'warn' : 'fail', detail: code ? `[${code}] ${message}` : message };
-  }
-}
-
 async function runDoctor(online: boolean) {
   // The CLI entry point rejects unsupported Node versions before dispatch.
   const checks: Check[] = [{ name: 'Node.js', status: 'ok', detail: process.versions.node }];
@@ -54,21 +43,35 @@ async function runDoctor(online: boolean) {
   }
 
   const auth: { cached: boolean; verified: boolean | null } = { cached: Boolean(session), verified: null };
-  if (online) {
-    checks.push(await probe('公开接口', async () => `正在热映 ${(await getNowShowing(1)).length > 0 ? '可读取' : '为空'}`));
-    checks.push(await probe(session ? '搜索（复用登录态）' : '搜索（匿名）', async () => {
+  if (!online) return { checks, auth };
+
+  const probes: [string, () => Promise<string>][] = [
+    ['公开接口', async () => `正在热映 ${(await getNowShowing(1)).length > 0 ? '可读取' : '为空'}`],
+    [session ? '搜索（复用登录态）' : '搜索（匿名）', async () => {
       const items = await searchMovies('肖申克的救赎', 0, 1, { cookies: session?.cookies });
       return items.length > 0 ? '可用' : '无结果';
-    }));
-    if (session) {
-      checks.push(await probe('登录验证', async () => {
-        const profile = await getCurrentUserProfile(session.cookies).catch(error => {
-          if (error?.code === 'AUTH_REQUIRED') auth.verified = false;
-          throw error;
-        });
-        auth.verified = true;
-        return `已登录为 ${profile.name} (${profile.id})`;
-      }));
+    }]
+  ];
+  if (session) probes.push(['登录验证', async () => {
+    const profile = await getCurrentUserProfile(session.cookies).catch(error => {
+      if (error?.code === 'AUTH_REQUIRED') auth.verified = false;
+      throw error;
+    });
+    auth.verified = true;
+    return `已登录为 ${profile.name} (${profile.id})`;
+  }]);
+
+  for (const [name, run] of probes) {
+    try {
+      checks.push({ name, status: 'ok', detail: await run() });
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      const detail = error instanceof Error && 'code' in error ? `[${error.code}] ${message}` : message;
+      if (isReadBlocked(error)) {
+        checks.push({ name, status: 'warn', detail: `${detail}，已停止在线检查` });
+        break;
+      }
+      checks.push({ name, status: 'fail', detail });
     }
   }
   return { checks, auth };
@@ -79,7 +82,7 @@ export function registerDoctorCommand(program: Command): void {
     .command('doctor')
     .helpGroup('工具:')
     .description('检查运行环境、登录态和文件权限（--online 再检查网络）')
-    .option('--online', '额外发送 2-3 个只读请求，检查公开接口、搜索限流和登录有效性')
+    .option('--online', '检查公开接口、搜索和登录有效性，遇限流或安全验证即停止')
     .option('--json', '以 JSON 输出')
     .action(withErrorHandler({ command: 'doctor' }, async (opts) => {
       const { checks, auth } = await runDoctor(Boolean(opts.online));

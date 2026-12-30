@@ -1,5 +1,6 @@
 // Verifying and using the saved session.
 import { getCurrentUserProfile } from '../api/account.js';
+import { isReadBlocked } from '../api/common.js';
 import { AUTH_CACHE_MAX_AGE_MS, readAuthCache, saveAuthCache, clearAuthCache, expiredCacheDiscarded } from './cache.js';
 import { type AuthSession, type VerifiedAuthSession, stripControlCharacters } from './cookies.js';
 
@@ -27,6 +28,7 @@ export async function selectVerifiedSession(candidates: AuthSession[]): Promise<
     try {
       verified.push(await verifyAuthSession(candidate));
     } catch (error) {
+      if (isReadBlocked(error)) throw error;
       failures.push({ source: candidate.source, error });
     }
   }

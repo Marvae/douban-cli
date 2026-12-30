@@ -1,7 +1,7 @@
 import { Command } from 'commander';
 import { beijingTime, getSchedule, getSeries, type Airing, type Series } from '../api/calendar.js';
 import { getUserCollectionPageWithSession } from '../api/collection.js';
-import { HttpRequestError } from '../api/common.js';
+import { isReadBlocked } from '../api/common.js';
 import { CliArgumentError, printWarnings, withErrorHandler } from '../utils/error.js';
 import { parsePositiveIntAtMost } from '../utils/parsing.js';
 import { sleep } from '../utils/timing.js';
@@ -117,7 +117,7 @@ export function registerCalendarCommand(program: Command): void {
         } catch (error) {
           if (!opts.watching && subjects.length === 1 && !items.length) throw error;
           warnings.push(`${subject.split(/[?#]/)[0]}：${error instanceof Error ? error.message : String(error)}`);
-          if (error instanceof HttpRequestError && (error.status === 429 || error.code === 'CHALLENGE')) {
+          if (isReadBlocked(error)) {
             warnings.push('请求受限，已停止后续查询');
             break;
           }

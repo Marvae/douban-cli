@@ -5,7 +5,7 @@ import {
   fetchHtml,
   fetchHtmlPage,
   fetchObject,
-  HttpRequestError,
+  isReadBlocked,
   isRecord,
   partialRead,
   readWarning,
@@ -186,8 +186,7 @@ export async function getBookInfo(id: string, page?: ParsedBookDetail) {
   const html = htmlResult.status === 'fulfilled' ? htmlResult.value : undefined;
   const remoteTags = tagsResult.status === 'fulfilled' ? tagsResult.value : [];
 
-  const blocked = [mobileResult, htmlResult, tagsResult].find(result => result.status === 'rejected'
-    && result.reason instanceof HttpRequestError && (result.reason.status === 429 || result.reason.code === 'CHALLENGE'));
+  const blocked = [mobileResult, htmlResult, tagsResult].find(result => result.status === 'rejected' && isReadBlocked(result.reason));
   const warnings: string[] = [];
   const mobileTitle = cleanText(mobile?.title);
   const title = mobileTitle || html?.title;

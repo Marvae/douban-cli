@@ -10,7 +10,7 @@ import {
 } from '../api/record.js';
 import type { SubjectActionKind, SubjectInterest } from '../api/mutations.js';
 import { getSubjectTitle } from '../api/subject.js';
-import { HttpRequestError } from '../api/common.js';
+import { isReadBlocked } from '../api/common.js';
 import { canPrompt } from '../ui/prompt.js';
 import { readEditFile, STATUS_KEYS } from './edit-file.js';
 import { describeRecord } from '../ui/record-editor.js';
@@ -102,7 +102,7 @@ async function lookupWriteTitle(kind: SubjectActionKind, id: string) {
   try {
     return await getSubjectTitle(kind, id);
   } catch (error) {
-    if (error instanceof HttpRequestError && (error.status === 429 || error.code === 'CHALLENGE')) throw error;
+    if (isReadBlocked(error)) throw error;
     return undefined;
   }
 }

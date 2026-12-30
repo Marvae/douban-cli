@@ -72,8 +72,8 @@ douban edit --file records.json --receipt result.json --remaining pending.json
 
 ## 排查
 
-`douban doctor --json` 离线检查环境。`auth.cached` 只表示存在缓存，`auth.verified: null` 表示尚未确认。加 `--online` 才会请求豆瓣验证。
+`douban doctor --json` 离线检查环境。`auth.cached` 只表示存在缓存，`auth.verified: null` 表示尚未确认。加 `--online` 才会请求豆瓣验证。遇到限流或安全验证时，`doctor` 会停止后续在线检查，未检查的登录态仍为 `null`。
 
 - `AUTH_REQUIRED`：请用户在本机终端运行 `douban login`。
-- `RATE_LIMITED` 或 `error.reason` 为 `CHALLENGE`：停止请求，必要时在浏览器完成验证，稍后再试。HTTP 429 未指定有效等待时间时不会自动重试。
+- `RATE_LIMITED` 或 `error.reason` 为 `CHALLENGE`：停止请求，必要时在浏览器完成验证，稍后再试。HTTP 429 未指定有效等待时间时不会自动重试。即使返回的是登录页，也不会改用匿名请求重试。
 - `HTTP_ERROR`、`NETWORK_ERROR`：检查网络和响应。有 HTTP 状态码时可读 `error.httpStatus`。可临时开启 `DOUBAN_DEBUG=1`，分享日志前先去掉个人信息。

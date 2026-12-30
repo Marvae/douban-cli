@@ -126,10 +126,12 @@ export class HttpClient {
         code, url, status, attempts: attempt, retryable, responseSnippet: responseSnippet(text)
       });
       const target = validateRedirect(url, response.url);
+      if (isChallengeHtml(text)) throw failure('CHALLENGE', `Anti-bot challenge returned for ${url}`);
       if ((target?.hostname === 'accounts.douban.com' && target.pathname.includes('/passport/login')) || isLoginHtml(text)) {
+        // A login page on a throttled request must not trigger an anonymous retry.
+        if (status === 429) throw failure('HTTP_STATUS', `HTTP 429 for ${url}`);
         throw failure('AUTH_REQUIRED', `Authentication is required for ${url}`);
       }
-      if (isChallengeHtml(text)) throw failure('CHALLENGE', `Anti-bot challenge returned for ${url}`);
 
       if (!response.ok) {
         const delay = parseRetryAfter(response.headers.get('retry-after'));
