@@ -106,6 +106,8 @@ it('keeps earlier statuses when the limit truncates one and a later one fails', 
   const backup = JSON.parse(read('movies.partial.json'));
   expect(backup.items).toMatchObject([{ id: '1', status: 'collect' }, { id: '2', status: 'collect' }]);
   expect(backup.metadata.partial).toBe(true);
+  expect(backup.metadata.statuses).toEqual(['collect']);
+  expect(await run('library', file('movies.partial.json'), '--wish', '--json')).toBe(1);
   expect(backup.metadata.warnings).toEqual([expect.stringContaining('只导出了前 2 条'), expect.stringContaining('HTTP 403')]);
   expect(getPage).toHaveBeenCalledTimes(2);
 });
@@ -129,6 +131,10 @@ it('stops on an interrupted book page and writes only a partial CSV', async () =
   expect(await run('book', 'export', '-o', file('my.books.csv'))).toBe(2);
   expect(getPage).toHaveBeenCalledOnce();
   expect(readdirSync(dir)).toEqual(['my.books.partial.csv']);
+  const original = read('my.books.partial.csv');
+  getPage.mockResolvedValueOnce(page([entry('8')], { nextStart: 1 }));
+  expect(await run('book', 'export', '--read', '-o', file('my.books.csv'))).toBe(1);
+  expect(read('my.books.partial.csv')).toBe(original);
 });
 
 it('keeps an interrupted sync separate and publishes it only after recovery', async () => {
@@ -146,6 +152,15 @@ it('keeps an interrupted sync separate and publishes it only after recovery', as
   expect(output().changes.added).toBe(1);
   expect(JSON.parse(read('movies.json')).items).toMatchObject([{ id: '1' }]);
   expect(existsSync(file('movies.pending.json'))).toBe(false);
+});
+
+it('protects another account’s JSON backup even without a file extension', async () => {
+  getPage.mockResolvedValue(page([entry('1')]));
+  const args = ['--watched', '--anonymous', '-o', file('backup')];
+  expect(await run('export', 'alice', ...args)).toBe(0);
+  const before = read('backup');
+  expect(await run('export', 'bob', ...args)).toBe(1);
+  expect(read('backup')).toBe(before);
 });
 
 it('writes nothing when the first request fails', async () => {

@@ -28,6 +28,11 @@ interface CollectionSection {
   warnings: string[];
 }
 
+// A failed request with no rows is not evidence of an empty shelf.
+function hasData(section: CollectionSection): boolean {
+  return !section.partial || section.items.length > 0;
+}
+
 const DEFAULT_LIMIT = 1000;
 const MAX_LIMIT = 3000;
 const NOUNS = { movie: { list: '片单', unit: '部', stats: '观影' }, book: { list: '书单', unit: '本', stats: '读书' } } as const;
@@ -117,7 +122,7 @@ function serializeCollection(
       metadata: {
         kind,
         ...(brief ? { brief: true } : { userId }),
-        statuses: sections.map(section => section.status),
+        statuses: sections.filter(hasData).map(section => section.status),
         exported_at: new Date().toISOString(),
         count: entries.length,
         partial: sections.some((section) => section.partial),
@@ -136,7 +141,7 @@ function serializeCollection(
   const lines = [`# 豆瓣${NOUNS[kind].list}`];
   if (!brief) lines.push('', `用户 ${userId}，导出于 ${new Date().toISOString().slice(0, 10)}`);
   for (const section of sections) {
-    lines.push('', `## ${STATUS_LABELS[kind][section.status]}（${section.items.length}）`, '');
+    lines.push('', `## ${STATUS_LABELS[kind][section.status]}（${hasData(section) ? section.items.length : '未能读取'}）`, '');
     section.items.forEach((item, index) => {
       lines.push(`${index + 1}. **${escapeMarkdown(item.title) || '未命名'}** · ${formatStars(item.rating)}${brief ? '' : ` · ${item.date || '-'}`}`);
       if (!brief && item.comment) lines.push(`   > ${escapeMarkdown(item.comment)}`);
@@ -174,7 +179,7 @@ async function runExport(
   const partial = sections.some((section) => section.partial);
   const { dir, name, ext } = path.parse(outputPath);
   const destination = partial ? path.join(dir, `${name}.partial${ext}`) : outputPath;
-  checkExportTarget(destination, kind, userId);
+  checkExportTarget(destination, kind, userId, partial);
   secureAtomicWriteFile(destination, serializeCollection(format, kind, userId, sections, Boolean(opts.brief)));
   if (partial) process.exitCode = 2;
 
@@ -183,7 +188,7 @@ async function runExport(
     console.log(JSON.stringify({ kind, path: destination, format, count, partial, warnings }));
     return;
   }
-  const counts = sections.map(section => `${STATUS_LABELS[kind][section.status]} ${section.items.length}`);
+  const counts = sections.map(section => `${STATUS_LABELS[kind][section.status]} ${hasData(section) ? section.items.length : '未能读取'}`);
   if (configured) counts.unshift(`默认用户 ${userId}`);
   const breakdown = counts.join(' · ');
   console.log(partial
@@ -271,7 +276,7 @@ function registerKind(parent: Command, kind: SubjectKind): void {
     .option('--json', '输出实际文件路径、条数和完整性，不改变文件格式')
     .option('-n, --limit <n>', `每种状态最多导出数量（上限 ${MAX_LIMIT}）`, String(DEFAULT_LIMIT))
     .option('--delay <seconds>', '分页请求间隔（秒）', '1')
-    .addHelpText('after', `\nJSON 导出不会覆盖同步档案或其他账号、类型的备份。\n备份：douban ${prefix}export -o ${kind === 'movie' ? 'movies' : 'books'}.json\n精简版：douban ${prefix}export USER_ID --anonymous --brief -o list.csv`)
+    .addHelpText('after', `\n不覆盖同步档案或可识别的跨账号、跨类型备份。备用路径已存在时，只更新同账号同类型的不完整 JSON 备份。\n备份：douban ${prefix}export -o ${kind === 'movie' ? 'movies' : 'books'}.json\n精简版：douban ${prefix}export USER_ID --anonymous --brief -o list.csv`)
     .action(withErrorHandler((args) => ({
       command: `${prefix}export`,
       ...(args[0] ? { target: `用户ID: ${String(args[0])}` } : {}),

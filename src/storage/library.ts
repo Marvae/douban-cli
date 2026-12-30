@@ -4,16 +4,20 @@ import type { SyncedItem } from '../api/collection-sync.js';
 import { isRecord } from '../api/common.js';
 import { CliArgumentError } from '../utils/error.js';
 
-/** Check the actual destination, including the alternate path used for partial results. */
-export function checkExportTarget(file: string, kind: CollectionKind, userId: string): void {
-  if (!/\.json$/i.test(file) || !lstatSync(file, { throwIfNoEntry: false })?.isFile()) return;
-  const text = readFileSync(file, 'utf8');
+/** Export format is independent of the extension. A derived path was not chosen by the user. */
+export function checkExportTarget(file: string, kind: CollectionKind, userId: string, partial: boolean): void {
+  if (!lstatSync(file, { throwIfNoEntry: false })?.isFile()) return;
+  const text = readFileSync(file, 'utf8').trimStart();
   let data: unknown;
-  try { data = JSON.parse(text); } catch { return; }
-  if (!isRecord(data) || !isRecord(data.metadata) || !Array.isArray(data.items)) return;
-  const meta = data.metadata;
-  if (meta.sync || (meta.kind && meta.kind !== kind) || (meta.userId && meta.userId !== userId)) {
+  if (text.startsWith('{')) {
+    try { data = JSON.parse(text); } catch { /* Not a recognizable JSON backup. */ }
+  }
+  const meta = isRecord(data) && Array.isArray(data.items) && isRecord(data.metadata) ? data.metadata : undefined;
+  if (meta && (meta.sync || (meta.kind && meta.kind !== kind) || (meta.userId && meta.userId !== userId))) {
     throw new CliArgumentError(`不能覆盖同步档案或其他账号、类型的备份：${file}，请换一个文件名`);
+  }
+  if (partial && !(meta?.partial === true && meta.kind === kind && meta.userId === userId)) {
+    throw new CliArgumentError(`不完整结果的备用路径已被占用：${file}，请换一个文件名`);
   }
 }
 
@@ -31,11 +35,13 @@ export function readLibrary(file: string) {
   const brief = data.metadata.brief === true;
   if ((kind !== 'movie' && kind !== 'book') || count !== data.items.length || typeof partial !== 'boolean'
     || typeof exported_at !== 'string' || !Number.isFinite(Date.parse(exported_at))) throw invalid();
+  if (statuses !== undefined && (!Array.isArray(statuses) || (!partial && !statuses.length)
+    || statuses.some(status => !['collect', 'wish', 'do'].includes(status)))) throw invalid();
   const items = data.items.map((item: unknown): SyncedItem => {
     if (!isRecord(item)) throw invalid();
     const { id, title, status, rating, date, comment, cover, url } = item;
     if (typeof id !== 'string' || !/^\d+$/.test(id) || typeof title !== 'string' || !title.trim()
-      || (status !== 'collect' && status !== 'wish' && status !== 'do')
+      || (status !== 'collect' && status !== 'wish' && status !== 'do') || (statuses && !statuses.includes(status))
       || typeof rating !== 'number' || !Number.isInteger(rating) || rating < 0 || rating > 5) throw invalid();
     if (brief) return { kind, id, title, status, rating, date: '', comment: '', cover: '', url: '' };
     if (item.kind !== kind || typeof comment !== 'string' || typeof cover !== 'string' || typeof url !== 'string'
