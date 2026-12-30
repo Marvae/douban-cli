@@ -1,5 +1,12 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { runCli } from './run-cli.mjs';
+
+// A standalone Skill should run the same CLI version as the package that ships it.
+const pkg = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
+const skill = readFileSync(new URL('../skills/douban-cli/SKILL.md', import.meta.url), 'utf8');
+const targets = [...skill.matchAll(/\bnpx[ \t]+([^\s`]+)/g)].map(match => match[1]);
+assert.deepEqual([...new Set(targets)], [`${pkg.name}@${pkg.version}`], 'Update the npx version in skills/douban-cli/SKILL.md');
 
 const run = (...args) => runCli(args);
 
