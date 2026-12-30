@@ -112,10 +112,10 @@ async function runWrites(items: WriteItem[], opts: WriteOptions, profile: KindPr
       results.push({ ...item.ref, id: change.after.id, title, ok: true, ...change });
       if (!opts.json) console.log(`✓ ${subjectLabel(change.after.id, title)} ${describeChange(change)}`);
     } catch (error) {
-      const { code, message } = describeCliError(error, { command: profile.prefix + 'record' });
+      const { code, message, reason } = describeCliError(error, { command: profile.prefix + 'record' });
       results.push({ ...item.ref, ok: false, error: message, code });
       if (!opts.json) console.error(`✗ ${name}: ${message}`);
-      if (code === 'RATE_LIMITED' || code === 'AUTH_REQUIRED' || (error instanceof Error && 'code' in error && error.code === 'CHALLENGE')) {
+      if (code === 'RATE_LIMITED' || code === 'AUTH_REQUIRED' || reason === 'CHALLENGE' || reason === 'REDIRECT') {
         for (const pending of items.slice(index + 1)) {
           results.push({ ...pending.ref, ok: false, attempted: false, code: 'NOT_ATTEMPTED', error: '批量操作已停止' });
         }

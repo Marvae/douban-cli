@@ -36,7 +36,7 @@ function parseRetryAfter(value: string | null): number | null {
   return Number.isFinite(date) ? Math.max(0, date - Date.now()) : null;
 }
 
-function isChallengeHtml(html: string): boolean {
+export function isChallengeHtml(html: string): boolean {
   return (/name="sec"/i.test(html) && /id="sec"/i.test(html))
     || /sec\.douban\.com/i.test(html)
     || html.includes('检测到有异常请求')
@@ -44,7 +44,7 @@ function isChallengeHtml(html: string): boolean {
     || (html.includes('载入中') && /验证码|安全验证|机器人/.test(html));
 }
 
-function isLoginHtml(html: string): boolean {
+export function isLoginHtml(html: string): boolean {
   return /<title[^>]*>\s*(?:登录豆瓣|豆瓣登录)[\s\S]*?<\/title>/i.test(html)
     || (/accounts\.douban\.com\/passport\/login/i.test(html) && /(?:form_email|form_password|account-form)/i.test(html));
 }

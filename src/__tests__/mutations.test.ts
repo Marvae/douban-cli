@@ -48,6 +48,7 @@ describe('mutation contracts', () => {
     );
 
     expect(String(fetchMock.mock.calls[0][0])).toBe('https://book.douban.com/j/subject/2567698/interest');
+    expect(fetchMock.mock.calls[0][1].redirect).toBe('manual');
     expect(requestHeaders(fetchMock).get('Origin')).toBe('https://book.douban.com');
     expect(Object.fromEntries(requestBody(fetchMock))).toEqual({ interest: 'collect', rating: '5', comment: '', ck: 'book-ck' });
   });
@@ -141,6 +142,8 @@ describe('mutation contracts', () => {
   it('does not fallback after server, transport, or decoder failures', async () => {
     for (const response of [
       new Response('server error', { status: 500 }),
+      new Response('<title>登录豆瓣</title><input name="ck">', { status: 403 }),
+      new Response('检测到有异常请求', { status: 404 }),
       Response.json({}),
       Response.json({ r: 1, msg: 'denied' })
     ]) {

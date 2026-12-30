@@ -1,4 +1,5 @@
-import { BASE, BOOK_BASE, FETCH_TIMEOUT_MS, UA, fetchHtml, isRecord } from './common.js';
+import { BASE, BOOK_BASE, FETCH_TIMEOUT_MS, UA, HttpRequestError, fetchHtml, isRecord } from './common.js';
+import { isChallengeHtml, isLoginHtml } from './http/client.js';
 import { debug } from '../utils/debug.js';
 import { formEncode } from '../utils/parsing.js';
 
@@ -66,8 +67,26 @@ const CK_ERROR_PATTERNS: RegExp[] = [
   /更新[^\n]{0,20}登录状态/i
 ];
 
-async function readMutationResponse(res: Response): Promise<JsonObject> {
+/** A login or verification page is not an expired form token. Never replay that POST. */
+async function mutationText(res: Response): Promise<string> {
+  const { status, url } = res;
+  if (status === 429) throw new MutationHttpError('HTTP 429', status);
+  const location = res.headers.get('location') ?? '';
   const text = (await res.text()).trim();
+  if (/sec\.douban\.com/i.test(location) || isChallengeHtml(text)) {
+    throw new HttpRequestError('豆瓣要求安全验证，已停止提交', { code: 'CHALLENGE', status, url });
+  }
+  if (/accounts\.douban\.com|passport\/login/i.test(location) || isLoginHtml(text)) {
+    throw new HttpRequestError('豆瓣要求重新登录，已停止提交', { code: 'AUTH_REQUIRED', status, url });
+  }
+  return text;
+}
+
+async function readMutationResponse(res: Response): Promise<JsonObject> {
+  const text = await mutationText(res);
+  if (res.status >= 300 && res.status < 400) {
+    throw new HttpRequestError('提交请求被重定向，请核对结果', { code: 'REDIRECT', status: res.status, url: res.url });
+  }
   let parsed: unknown;
   try {
     parsed = JSON.parse(text);
@@ -75,7 +94,7 @@ async function readMutationResponse(res: Response): Promise<JsonObject> {
     // Error pages and empty responses still carry a meaningful HTTP status.
   }
   if (!res.ok) {
-    const fallback = `HTTP ${res.status}: ${text.slice(0, 120)}`;
+    const fallback = text && !text.startsWith('<') ? `HTTP ${res.status}: ${text.slice(0, 120)}` : `HTTP ${res.status}`;
     throw new MutationHttpError(isRecord(parsed) ? responseMessage(parsed, fallback) : fallback, res.status);
   }
   if (!text) throw new Error('豆瓣接口返回空响应');
@@ -153,6 +172,7 @@ async function postForm(
 
   const res = await fetch(url, {
     method: 'POST',
+    redirect: 'manual',
     headers: {
       'User-Agent': UA,
       Cookie: cookies,
@@ -209,6 +229,7 @@ function cacheCk(cookies: string, ck: string): void {
 }
 
 function isCkRelatedError(error: unknown): boolean {
+  if (error instanceof HttpRequestError) return false;
   if (error instanceof MutationHttpError && (error.status === 429 || error.status >= 500)) return false;
   const message = error instanceof Error ? error.message : String(error);
   const normalized = message.trim();
@@ -331,10 +352,8 @@ export async function removeSubjectInterest(
       body: formEncode({ ck }),
       signal: AbortSignal.timeout(FETCH_TIMEOUT_MS)
     });
+    await mutationText(response);
     const redirected = response.status >= 300 && response.status < 400;
-    if (redirected && /accounts\.douban\.com|passport\/login/.test(response.headers.get('location') || '')) {
-      throw new Error('豆瓣要求重新登录后再删除收藏（请求被重定向到登录页）');
-    }
     if (!response.ok && !redirected) {
       throw new MutationHttpError(`删除收藏失败：HTTP ${response.status}`, response.status);
     }

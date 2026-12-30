@@ -68,7 +68,7 @@ douban edit --file records.json --receipt result.json --remaining pending.json
 - `needs_check` 结果不确定，先查 `record <ID>`。没有回执也要先核对。
 - `--remaining` 只在提交中断时保存 `not_attempted` 的条目。若有待办文件，重新预览该文件即可。
 
-传统批量命令用 `--json` 时逐条检查 `ok` 和 `code`。遇到限流、验证或登录失效会停止，后续项标记为 `attempted: false`。如果查询作品名称时遇到限流或验证，当前条目也不会提交。
+传统批量命令用 `--json` 时逐条检查 `ok` 和 `code`。遇到限流、验证或登录失效会停止，后续项标记为 `attempted: false`。如果查询作品名称时遇到限流或验证，当前条目也不会提交。提交后遇到登录页、安全验证或意外跳转时，先用 `record` 核对当前条目，不要直接重跑整批。
 
 ## 排查
 
