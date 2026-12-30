@@ -81,8 +81,8 @@ program.addHelpText('beforeAll', () => `douban - 豆瓣命令行工具 v${progra
 program.addHelpText('after', () => `
 示例:
   douban now                     正在热映
-  douban movie 沙丘              电影详情（ID 或片名）
-  douban book info 三体          图书详情（ID、ISBN 或书名）
+  douban movie 沙丘              电影详情（ID、豆瓣链接或片名）
+  douban book info 三体          图书详情（ID、豆瓣链接、ISBN 或书名）
   douban list 240962             读取豆列
   douban login                   登录后可标记、评分、写短评
   douban <命令> --help           查看某个命令的完整参数

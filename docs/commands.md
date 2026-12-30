@@ -21,7 +21,9 @@ douban book top250 --page 2
 
 ## 找到想看的那一版
 
-同名电影可能是翻拍，书也可能有不同译本。先搜索，再用 ID 查详情。知道 ISBN 就可以直接查书，不用搜索。
+有豆瓣链接就直接用，例如 `douban movie 'https://movie.douban.com/subject/3001114/'`。电影、剧集和图书支持电脑版和手机版的条目页，不跟随短链接。知道 ISBN 也可以直接查书。
+
+同名电影可能是翻拍，书也可能有不同译本。拿不准时先搜索，再用 ID 查详情。
 
 ```bash
 douban search 沙丘

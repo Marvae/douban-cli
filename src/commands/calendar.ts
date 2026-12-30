@@ -61,7 +61,7 @@ function render(items: CalendarItem[], dates: string[], today: string) {
 export function registerCalendarCommand(program: Command): void {
   program.command('calendar [subjects...]')
     .helpGroup('电影:')
-    .description('追剧日历：按豆瓣 ID 或剧名查询 TVmaze 参考排期（北京时间）')
+    .description('追剧日历：按豆瓣 ID、链接或剧名查询 TVmaze 参考排期（北京时间）')
     .option('--watching', '读取豆瓣在看列表，向 TVmaze 查询剧名（不发送账号信息）')
     .option('-n, --limit <n>', '在看条数（最多 10）', '5')
     .option('--from <date>', '起始日 YYYY-MM-DD，默认今天')
@@ -111,7 +111,7 @@ export function registerCalendarCommand(program: Command): void {
           if (episodes_count && last.episodes.includes(episodes_count) && `${last.date} ${last.time}` <= now) item.final_date = last.date;
         } catch (error) {
           if (!opts.watching && subjects.length === 1 && !items.length) throw error;
-          warnings.push(`${subject}：${error instanceof Error ? error.message : String(error)}`);
+          warnings.push(`${subject.split(/[?#]/)[0]}：${error instanceof Error ? error.message : String(error)}`);
           if (error instanceof HttpRequestError && (error.status === 429 || error.code === 'CHALLENGE')) {
             warnings.push('请求受限，已停止后续查询');
             break;

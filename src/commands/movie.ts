@@ -420,13 +420,13 @@ export function registerMovieCommands(program: Command): void {
   program
     .command('movie <id-or-title>')
     .helpGroup('电影:')
-    .description('电影详情、演员、预告和相似推荐（--json 含海报链接）；剧集加 --episode 看单集')
+    .description('按 ID、豆瓣链接或片名查详情、演员、预告和相似推荐；剧集加 --episode 看单集')
     .option('--episode <n>', '剧集的第 n 集：本集名称、播放时间、剧情简介；登录后含本集原名')
     .addOption(new Option('--media', '以 JSON 输出，给相似推荐附上海报和主创摘要').implies({ json: true }).conflicts('episode'))
     .option('--json', '以 JSON 输出')
     .action(withErrorHandler((args) => ({
       command: 'movie',
-      target: `ID: ${String(args[0] || '未指定')}`,
+      target: `电影: ${String(args[0] || '未指定').split(/[?#]/)[0]}`,
       suggestion: '确认 ID 是否正确，可使用 douban search 搜索'
     }), async (id, opts) => {
       const episodeNumber = opts.episode === undefined ? undefined : parsePositiveInt(opts.episode, '--episode', 1);

@@ -33,10 +33,10 @@ export function registerSubjectCommands(parent: Command, kind: SubjectKind): voi
   const movie = kind === 'movie';
   const subjectCommand = (name: string, label: string) => parent.command(`${name} <${movie ? 'id-or-title' : 'query'}>`)
     .helpGroup(movie ? '电影:' : '图书:')
-    .description(`${label}（${movie ? 'ID 或片名' : 'ID、ISBN 或书名'}）`);
+    .description(`${label}（ID、豆瓣链接、${movie ? '片名' : 'ISBN 或书名'}）`);
   const context = (name: string) => ([query]: unknown[]) => {
     const command = movie ? name : `book ${name}`;
-    return { command, target: `${movie ? 'ID' : '书籍'}: ${query}`, suggestion: `可尝试：douban ${command} ${movie ? '1292052' : '三体'}` };
+    return { command, target: `${movie ? '电影' : '书籍'}: ${String(query).split(/[?#]/)[0]}`, suggestion: `可尝试：douban ${command} ${movie ? '1292052' : '三体'}` };
   };
 
   subjectCommand('rating', '评分分布')

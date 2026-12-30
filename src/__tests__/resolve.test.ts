@@ -83,6 +83,20 @@ function movie(partial: {
 }
 
 describe('resolveSubject', () => {
+  it('extracts only a matching subject ID and never searches pasted links', async () => {
+    await expect(resolveSubject('movie', 'https://m.douban.com/tv/subject/123/?from=share#more', true))
+      .resolves.toMatchObject({ id: '123', searched: false });
+    await expect(resolveSubject('book', 'https://book.douban.com/subject/456', true))
+      .resolves.toMatchObject({ id: '456', searched: false });
+    for (const url of ['https://book.douban.com/subject/456/', 'https://movie.douban.com.example/subject/123/',
+      'https://movie.douban.com/subject/123/episode/2/', 'https://dou.ban/example']) {
+      await expect(resolveSubject('movie', url, true)).rejects.toBeInstanceOf(CliArgumentError);
+    }
+    expect(mocks.getOptionalSessionCookies).not.toHaveBeenCalled();
+    expect(mocks.searchMovies).not.toHaveBeenCalled();
+    expect(mocks.searchBooks).not.toHaveBeenCalled();
+  });
+
   it('resolves a book ISBN without searching', async () => {
     mocks.resolveBookIdByIsbn.mockResolvedValue('2567698');
     await expect(resolveSubject('book', '978-7-5366-9293-0', true)).resolves.toEqual({

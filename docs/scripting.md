@@ -29,6 +29,7 @@ printf '%s\n' '[{"title":"沙丘","year":2021,"type":"movie"}]' | douban resolve
 
 | `status` | 如何处理 |
 |---|---|
+| `url` | 仅从豆瓣条目链接提取 `id`，不联网核实；链接不能附加 `year` 或 `type` |
 | `matched`、`isbn` | 核对返回的 `id` 和版本 |
 | `ambiguous`、`near`、`incomplete` | 展示候选，让用户选，不猜第一条 |
 | `not_found` | 换关键词或核对 ISBN |

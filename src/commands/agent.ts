@@ -7,11 +7,13 @@ import { getOptionalSessionCookies } from '../auth/index.js';
 import { CliArgumentError, createErrorPayload, withErrorHandler } from '../utils/error.js';
 import { parseDelaySeconds, sleep } from '../utils/timing.js';
 import { readJsonArray } from './json-input.js';
+import { subjectLinkId } from './resolve.js';
 import { STATUS_KEYS } from './edit-file.js';
 import { ACCOUNT_WRITE_GROUP } from '../ui/output.js';
 
 interface Query {
   title: string;
+  linkedId?: string;
   year?: string;
   type?: string;
 }
@@ -23,6 +25,11 @@ function parseQuery(value: unknown, kind: SubjectKind): Query {
     throw new CliArgumentError('输入须为名称字符串或 {title, year?, type?} 对象');
   }
   const { year, type } = row;
+  const linkedId = subjectLinkId(kind, row.title.trim());
+  if (linkedId) {
+    if (year !== undefined || type !== undefined) throw new CliArgumentError('条目链接只解析 ID，不能指定 year 或 type');
+    return { title: row.title.trim().split(/[?#]/)[0], linkedId };
+  }
   if (year !== undefined && ((typeof year !== 'string' && typeof year !== 'number') || !/^\d{4}$/.test(String(year)))) throw new CliArgumentError('year 必须是四位年份');
   if (type !== undefined && type !== kind && !(kind === 'movie' && type === 'tv')) throw new CliArgumentError('type 与条目类型不符');
   return { title: row.title.trim(), ...(year !== undefined && { year: String(year) }), ...(typeof type === 'string' && { type }) };
@@ -51,7 +58,11 @@ async function resolveBatch(kind: SubjectKind, queries: Query[], delay: number) 
   // ISBN-only batches never need a login. Reuse the same search context so
   // an expired session falls back to anonymous access just once per batch.
   let session: SessionReadOptions | undefined;
-  for (const query of queries) {
+  for (const { linkedId, ...query } of queries) {
+    if (linkedId) {
+      items.push({ query, status: 'url', id: linkedId, matches: [], warnings: [] });
+      continue;
+    }
     const isbn = kind === 'book' ? parseIsbn(query.title) : null;
     const key = isbn ?? query.title.toLowerCase();
     let result = cache.get(key);
@@ -98,7 +109,7 @@ function addResolve(parent: Command, kind: SubjectKind) {
   const command = kind === 'book' ? 'book resolve' : 'resolve';
   parent.command('resolve [titles...]')
     .helpGroup(kind === 'book' ? '图书:' : '电影:')
-    .description('批量核对名称和候选 ID（只读，不自动选择同名或近似条目）')
+    .description('批量核对名称和候选 ID；豆瓣条目链接只在本地提取 ID')
     .option('--file <path>', 'JSON 数组，元素为名称或 {title, year?, type?}；- 从标准输入读取')
     .option('--delay <seconds>', '不同查询的间隔（秒）', '3')
     .option('--json', '按输入顺序输出匹配状态和候选项')

@@ -12,6 +12,7 @@ export interface ResolvedSubject {
   title?: string;
   /** Matched by searching a title, so it may not be the one the user meant. */
   searched: boolean;
+  linked?: true;
   /** Search rating, when the match came from search. */
   rating?: string;
   /** Search subtitle: author / publisher / year, or movie year / type. */
@@ -26,6 +27,17 @@ export interface ResolveOptions {
 }
 
 const NOUN = { movie: '电影', book: '图书' } as const;
+
+/** Extract an ID locally. Never fetch a supplied URL or search its query string. */
+export function subjectLinkId(kind: SubjectKind, text: string): string | undefined {
+  if (!/^(?:[a-z][\w+.-]*:\/\/|\/\/|(?:[\w-]+\.)*douban\.com\/)/i.test(text)) return;
+  const match = text.match(/^(?:https?:\/\/)?(?:(movie|book)\.douban\.com|m\.douban\.com\/(movie|tv|book))\/subject\/([1-9]\d{0,8})\/?(?:[?#]\S*)?$/i);
+  const type = (match?.[1] ?? match?.[2])?.toLowerCase();
+  if (!match || (type === 'tv' ? 'movie' : type) !== kind) {
+    throw new CliArgumentError(`请提供豆瓣${NOUN[kind]}条目链接（${kind}.douban.com/subject/ID/）`);
+  }
+  return match[3];
+}
 
 interface ResolveCandidate {
   id: string;
@@ -189,6 +201,8 @@ export async function resolveSubject(
 ): Promise<ResolvedSubject> {
   const query = input.trim();
   if (!query) throw new CliArgumentError(`请提供${NOUN[kind]} ID${kind === 'book' ? '、ISBN 或书名' : '或片名'}`);
+  const linkedId = subjectLinkId(kind, query);
+  if (linkedId) return { id: linkedId, searched: false, linked: true };
   const isbn = kind === 'book' ? parseIsbn(query) : null;
   if (isbn) {
     const id = await resolveBookIdByIsbn(isbn);

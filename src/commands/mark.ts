@@ -46,8 +46,8 @@ function interactive(opts: WriteOptions): boolean {
 /** Picking a match identifies the subject; only the final preview authorizes a write. */
 async function singleTarget(kind: SubjectActionKind, input: string | undefined, opts: WriteOptions): Promise<WriteTarget> {
   const target = await resolveSubject(kind, input ?? '', Boolean(opts.json), { prompt: interactive(opts), requireChoice: true });
-  if (target.searched && !opts.dryRun && !interactive(opts)) {
-    throw new CliArgumentError(`按名称修改需要交互确认；请改用 ID${kind === 'book' ? ' 或 ISBN' : ''}：${formatResolvedLabel(target)}`);
+  if ((target.searched || target.linked) && !opts.dryRun && !interactive(opts)) {
+    throw new CliArgumentError(`按${target.linked ? '链接' : '名称'}修改需要交互确认；请改用 ID${kind === 'book' ? ' 或 ISBN' : ''}：${formatResolvedLabel(target)}`);
   }
   return { ref: { id: target.id }, title: target.title };
 }
@@ -173,10 +173,10 @@ function registerKindCommands(parent: Command, profile: KindProfile): void {
   const statusLabels = STATUS_LABELS[kind];
   const keys = STATUS_KEYS[kind];
   const statusFlags = (Object.keys(keys) as Status[]).map(status => ({ status, key: keys[status], flag: `--${keys[status]}` }));
-  // Writes take what the matching reads take: an ID or title, and an ISBN for books.
   const subjectArg = kind === 'book' ? 'query' : 'id-or-title';
   const missing = `请提供${noun}（ID${kind === 'book' ? '、ISBN' : ''}或名称）或使用 --file`;
-  const group = (command: Command) => command.helpGroup(ACCOUNT_WRITE_GROUP);
+  const group = (command: Command) => command.helpGroup(ACCOUNT_WRITE_GROUP)
+    .addHelpText('after', '\n按名称或豆瓣条目链接修改需交互确认，非交互提交请指定 ID。');
   const statusHelp = statusFlags.map(({ flag }) => flag).join(' / ');
 
   const edit = group(parent.command(`edit [${subjectArg}]`))

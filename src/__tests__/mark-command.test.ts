@@ -80,6 +80,15 @@ describe('mark commands', () => {
     expect(mocks.ensureAuth).not.toHaveBeenCalled();
   });
 
+  it('does not turn a pasted link into an unattended write', async () => {
+    process.argv = ['node', 'douban', 'unmark', 'https://movie.douban.com/subject/123/', '--json'];
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    await createProgram().parseAsync(process.argv);
+    expect(process.exitCode).toBe(1);
+    expect(mocks.ensureAuth).not.toHaveBeenCalled();
+    expect(mocks.removeSubjectRecord).not.toHaveBeenCalled();
+  });
+
   describe('choosing the subject', () => {
     const record = (id: string, status: string) => ({ kind: 'movie', id, url: '', status, rating: null, tags: [], private: false, comment: '' });
     const directories: string[] = [];

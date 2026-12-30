@@ -178,11 +178,11 @@ export function registerBookCommands(program: Command): Command {
 
   book
     .command('info <query>')
-    .description('图书详情和相似推荐（ID、ISBN 或书名）')
+    .description('图书详情和相似推荐（ID、豆瓣链接、ISBN 或书名）')
     .option('--json', '以 JSON 输出')
     .action(withErrorHandler((args) => ({
       command: 'book info',
-      target: `书籍: ${String(args[0])}`,
+      target: `书籍: ${String(args[0]).split(/[?#]/)[0]}`,
       suggestion: '可尝试：douban book info 三体'
     }), async (query, opts) => {
       const { id } = await resolveSubject('book', query, Boolean(opts.json));
