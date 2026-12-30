@@ -1,14 +1,19 @@
 # douban-cli
 
-- Prefer `m.douban.com/rexxar` JSON. Parse HTML only for missing data. Keep book and movie logic separate until their contracts match.
-- Treat upstream data as untrusted. Distinguish real emptiness from parse failures, challenges and throttling. Preserve earlier results on later failure and report gaps without breaking existing JSON shapes.
-- Keep public reads anonymous unless the command explicitly needs a session. Require terminal confirmation for writes by title. Never change unrelated fields, post `share-shuo` or retry writes beyond one `ck` refresh.
-- Use English for code comments and Chinese for CLI output. Document behavior changes in `--help` and `docs/`.
+Node.js 22.13+, TypeScript ESM, Commander. Edit `src/`, not the generated `dist/`.
 
-## Testing
+## Where changes belong
 
-- Verify every change. Keep a permanent test only for a likely or costly regression that existing tests would miss. Use one-off checks for routine field mappings, wording and layout.
-- Test shared behavior once, where a failure is easiest to catch. Prefer extending an existing case over duplicating it across commands. Remove redundant checks when touching a suite.
-- Mock network and browser access in tests. Limit live checks to a few public reads spaced seconds apart; never write to Douban.
+- `src/index.ts` registers commands. `commands/` validates input and coordinates calls; `ui/` renders terminal output. Keep JSON shapes, stdout/stderr and exit codes stable for scripts.
+- `api/` fetches and validates data. Prefer `m.douban.com/rexxar` JSON; parse HTML only for missing data. Never report a parse failure, challenge or rate limit as an empty result. Keep earlier results and report partial reads.
+- `auth/` owns login and sessions; `storage/` owns local files. Public reads stay anonymous unless the command explicitly supplies a session. Never overwrite a complete backup with partial results.
+- Route record changes through `api/record.ts`. Confirm title and link targets in a terminal before writing. Preserve unrelated fields and existing visibility, default new records to private, never post `share-shuo`, and verify by reading back. No write retries except one `ck` refresh.
 
-Before committing: `npm run verify` and `git diff --check`. Packaging or skill changes: `npm pack --dry-run --ignore-scripts`.
+## Maintenance
+
+- Share logic when callers have the same contract, not just similar code. Keep movie and book differences explicit. Prefer removing a redundant conversion or branch over adding a wrapper.
+- Verify every change. Keep a regression test only for a likely or costly failure that existing tests would miss. Test shared behavior once. Use one-off checks for routine mappings, wording and layout.
+- Mock network and browser access. For a live check, choose one anonymous group with `npm run test:live -- --help`. Never test real writes. Keep personal data, credentials and local reports out of the repository.
+- Write code comments in English and CLI text in Chinese. Update `--help` and `docs/` for behavior changes, and `skills/douban-cli/SKILL.md` when command discovery or permissions change.
+
+Before committing: `npm run verify` and `git diff --check`. For packaging or Skill changes, also run `npm pack --dry-run --ignore-scripts` and review the file list.

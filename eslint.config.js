@@ -8,7 +8,9 @@ const recordWrites = {
   importNames: ['submitSubjectInterestForm', 'removeSubjectInterest'],
   message: 'Use api/record.ts to preserve and verify existing fields.'
 };
+const commandImports = { group: ['**/commands/**'], message: 'Keep command registration and orchestration in the CLI layer.' };
 const apiImports = [
+  commandImports,
   { group: ['**/auth/**', '**/storage/**', '@steipete/sweet-cookie'], message: 'Pass session data explicitly from the command.' },
   { group: ['**/ui/**'], message: 'Return data and warnings; render them in the command.' },
   { group: ['node:process', 'process'], importNames: ['stdout', 'stderr'] }
@@ -49,6 +51,10 @@ export default defineConfig([
   {
     files: ['src/api/record.ts'],
     rules: { 'no-restricted-imports': ['error', { patterns: apiImports }] }
+  },
+  {
+    files: ['src/{auth,storage,ui,utils}/**/*.ts'],
+    rules: { 'no-restricted-imports': ['error', { patterns: [commandImports, recordWrites] }] }
   },
   {
     files: ['src/commands/**/*.ts'],
