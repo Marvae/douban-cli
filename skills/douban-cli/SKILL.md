@@ -14,7 +14,7 @@ compatibility: Requires Node.js 22.13+ and either the douban CLI or npx. Online 
 没装 CLI 也可以用 `npx`。首次使用前，请用户确认是否从 npm 下载并运行这个版本：
 
 ```bash
-npx @marvae24/douban-cli@0.9.0 movie 1889243 --json
+npx @marvae24/douban-cli@0.10.0 movie 1889243 --json
 ```
 
 ## 功能索引
@@ -48,7 +48,7 @@ npx @marvae24/douban-cli@0.9.0 movie 1889243 --json
 
 ## 使用说明
 
-- **登录**：请用户在自己的终端运行 `douban login` 或 `npx @marvae24/douban-cli@0.9.0 login`。默认从浏览器读取豆瓣登录信息，在本机加密保存，30 天后过期。`douban logout` 可清除本地登录信息。不要在对话中索取或展示 Cookie。
+- **登录**：请用户在自己的终端运行 `douban login` 或 `npx @marvae24/douban-cli@0.10.0 login`。默认从浏览器读取豆瓣登录信息，在本机加密保存，30 天后过期。`douban logout` 可清除本地登录信息。不要在对话中索取或展示 Cookie。
 - **默认用户**：`config --user` 只指定默认查看谁，不切换登录账号。查本人收藏时，`config --json` 返回 `{}` 就用 `me` 或 `book me`；若设了 `user`，先和 `whoami --json` 的 `id` 核对。不一致时用 `user <登录ID>` 或 `book user <登录ID>` 查本人。
 - **作品**：详情可直接传豆瓣条目链接。单条查询中四位数字按名称查，指定 ID 用 `id:数字`。`resolve` 只检查搜索首页，遇到同名作品或多个版本时让用户选择。
 - **评分**：豆瓣总分是 10 分制。个人评分为 1–5 星，`0` 表示未评分。年度统计中 `rated` 和 `unrated` 分别是已评分和未评分的数量。
