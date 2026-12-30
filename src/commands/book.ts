@@ -4,6 +4,7 @@ import {
   BOOK_LATEST_CATEGORIES,
   getBookChart,
   getBookInfo,
+  getBookInfoByIsbn,
   getBookTop250,
   getLatestBooks,
   searchBooks,
@@ -27,7 +28,7 @@ import {
   renderTable,
   type TableColumn
 } from '../ui/output.js';
-import { resolveSubject } from './resolve.js';
+import { bookIsbn, resolveSubject } from './resolve.js';
 import { registerSubjectCommands } from './subject.js';
 
 function renderBookList(items: BookItem[], heading: string, offset = 0): void {
@@ -185,10 +186,11 @@ export function registerBookCommands(program: Command): Command {
       target: `书籍: ${String(args[0]).split(/[?#]/)[0]}`,
       suggestion: '可尝试：douban book info 三体'
     }), async (query, opts) => {
-      const { id } = await resolveSubject('book', query, Boolean(opts.json));
+      const isbn = bookIsbn(query.trim());
+      const target = isbn ? { isbn } : await resolveSubject('book', query, Boolean(opts.json));
       const detail = await withSpinner(
         '正在获取书籍详情...',
-        () => getBookInfo(id),
+        () => 'isbn' in target ? getBookInfoByIsbn(target.isbn) : getBookInfo(target.id),
         !opts.json
       );
       if (detail.warnings) printWarnings(detail.warnings);
@@ -200,7 +202,10 @@ export function registerBookCommands(program: Command): Command {
 
       console.log(`\n📘 ${detail.title}${detail.subtitle !== '-' ? `：${detail.subtitle}` : ''}`);
       console.log(`ID: ${detail.id}`);
-      console.log(`评分: ${detail.rating} (${compactNumber(detail.rating_count)}人评价)`);
+      const count = (field: 'rating_count' | 'comment_count' | 'review_count' | 'annotation_count') =>
+        detail.missing?.includes(field) ? '暂未获取' : compactNumber(detail[field]);
+      const votes = detail.missing?.includes('rating_count') ? '' : ` (${count('rating_count')}人评价)`;
+      console.log(`评分: ${detail.rating}${votes}`);
       console.log(`作者: ${detail.author}`);
       console.log(`译者: ${detail.translator.length > 0 ? detail.translator.join(' / ') : '-'}`);
       console.log(`出版社: ${detail.publisher}`);
@@ -211,11 +216,11 @@ export function registerBookCommands(program: Command): Command {
       console.log(`定价: ${detail.price}`);
       console.log(`ISBN: ${detail.isbn}`);
       console.log(`丛书: ${detail.series?.title || '-'}`);
-      console.log(`短评: ${compactNumber(detail.comment_count)}`);
-      console.log(`书评: ${compactNumber(detail.review_count)}`);
-      console.log(`读书笔记: ${compactNumber(detail.annotation_count)}`);
+      console.log(`短评: ${count('comment_count')}`);
+      console.log(`书评: ${count('review_count')}`);
+      console.log(`读书笔记: ${count('annotation_count')}`);
       console.log(`标签: ${detail.tags.length > 0 ? detail.tags.join(' / ') : '-'}`);
-      console.log(`电子书: ${detail.has_ebook ? '有' : '无/未知'}`);
+      console.log(`电子书: ${detail.missing?.includes('has_ebook') ? '未知' : detail.has_ebook ? '有' : '豆瓣未列出'}`);
       console.log(`\n简介:\n${detail.summary}`);
       if (detail.author_intro !== '-') console.log(`\n作者简介:\n${detail.author_intro}`);
       if (detail.catalog !== '-') console.log(`\n目录:\n${detail.catalog}`);

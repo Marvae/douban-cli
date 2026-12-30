@@ -42,6 +42,7 @@ printf '%s\n' '[{"title":"沙丘","year":2021,"type":"movie"}]' | douban resolve
 `--json` 的结果在 stdout，整条命令失败时读 stderr 的 `error.code`。详情、评分等只有部分来源可用时会保留已取得的数据，检查 `partial`、`warnings` 和 stderr 的 `⚠️`，不要把缺失当作空结果。
 
 - `now`、`top250`、`search` 等返回数组。`weekly`、`trending`、短评、长评和笔记的列表在 `items`。评论或笔记只有部分可读时会标记 `partial`，整页无法解析则报错。
+- `book info` 的 `missing` 数组列出未取得的评价人数、短评数、书评数、笔记数或电子书状态。对应字段的 `0`、`false` 只是兼容值，不能当作实际结果。
 - `rating` 的 `missing` 为 `rating` 或 `distribution` 时，分别忽略总分与人数，或星级分布与收藏统计。缺失部分的 `0` 是兼容旧版的占位值。
 - `search`、`me`、`user` 及图书版加 `--meta` 会输出对象，包含 `items`、`partial`、`warnings`、`nextStart` 和可用的 `total`。搜索续页用 `--start <nextStart>`，不要按去重后的条数推算。收藏用 `--page`。
 - `export --format json` 指定文件格式；`export -o movies.csv --json` 在 stdout 返回实际写入的 `path`、`count`、`partial` 和 `warnings`，文件仍为 CSV。退出码 `2` 时读取返回的 `path`，不要把旧备份当成新结果。

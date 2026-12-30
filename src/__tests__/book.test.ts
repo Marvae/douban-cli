@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { getBookInfo, getBookNotes } from '../api/book.ts';
+import { getBookInfo, getBookInfoByIsbn, getBookNotes } from '../api/book.ts';
 import { parseBookDetailHtml, parseBookMediaList } from '../api/book-parsers.ts';
 
 afterEach(() => {
@@ -74,6 +74,28 @@ describe('book API orchestration', () => {
     vi.stubGlobal('fetch', vi.fn(async () => Response.json({ annotations: [null] })));
 
     await expect(getBookNotes('2567698')).rejects.toMatchObject({ code: 'SCHEMA_MISMATCH' });
+  });
+
+  it('reuses the redirected edition, preserves real zeroes and flags unknown counts', async () => {
+    const fetchMock = vi.fn<typeof fetch>(async input => {
+      const url = String(input);
+      if (url.includes('/isbn/')) {
+        const page = new Response(`<span property="v:itemreviewed">示例 (新版)</span>
+          <div id="info"><span class="pl">出版时间:</span> 2021-1-1<br/></div>
+          <a href="reviews">全部 17 条</a><a href="comments">全部 5 条</a>
+          <div id="dir_42_full">第一章<br/>第二章 · · · (<a>收起</a>)</div>`);
+        Object.defineProperty(page, 'url', { value: 'https://book.douban.com/subject/42/' });
+        return page;
+      }
+      if (url.endsWith('/tags')) return Response.json({ tags: [] });
+      if (url.includes('recommendations')) return Response.json([]);
+      return Response.json({ title: '示例 (新版)', comment_count: 0, has_ebook: false });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    const detail = await getBookInfoByIsbn('9787536692930');
+    expect(detail).toMatchObject({ id: '42', title: '示例 (新版)', pubdate: '2021-1-1', catalog: '第一章 第二章',
+      comment_count: 0, review_count: 17, missing: ['rating_count', 'annotation_count'] });
+    expect(fetchMock.mock.calls.filter(([url]) => String(url).startsWith('https://book.douban.com/'))).toHaveLength(1);
   });
 
   it('maps the current mobile array schema and dedicated tags endpoint', async () => {

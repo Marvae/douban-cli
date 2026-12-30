@@ -44,7 +44,10 @@ export interface BookSeries {
   total?: number;
 }
 
+type BookCount = 'rating_count' | 'comment_count' | 'review_count' | 'annotation_count';
+
 export interface BookDetail extends PartialRead {
+  missing?: (BookCount | 'has_ebook')[];
   id: string;
   title: string;
   original_title: string;
@@ -134,9 +137,9 @@ function normalizeScalar(value: unknown): string {
   return normalizeList(value).join(' / ');
 }
 
-function normalizeCount(value: unknown): number {
-  const count = Number(value);
-  return Number.isFinite(count) && count >= 0 ? Math.trunc(count) : 0;
+function normalizeCount(value: unknown): number | undefined {
+  const count = typeof value === 'string' && /^\d+$/.test(value) ? Number(value) : value;
+  return typeof count === 'number' && Number.isSafeInteger(count) && count >= 0 ? count : undefined;
 }
 
 /** Douban Book Top250 from the public mobile collection. */
@@ -203,15 +206,25 @@ export function parseIsbn(input: string): string | null {
   return sum % (ten ? 11 : 10) === 0 ? compact : null;
 }
 
-/** Resolve an ISBN through the `/isbn/<isbn>/` redirect, which is not throttled like search. */
-export async function resolveBookIdByIsbn(isbn: string): Promise<string> {
+/** The ISBN redirect already returns the edition's detail page. */
+async function fetchIsbnPage(isbn: string) {
   const normalized = parseIsbn(isbn);
   if (!normalized) throw new Error(`ISBN 格式无效：${isbn}`);
   const url = `${BOOK_BASE}/isbn/${normalized}/`;
   const page = await fetchHtmlPage(url, { Referer: `${BOOK_BASE}/` });
-  const id = new URL(page.url).pathname.match(/^\/subject\/(\d+)\/?$/)?.[1];
-  if (!id) throw new Error(`未找到 ISBN 对应的图书：${normalized}`);
-  return id;
+  const target = new URL(page.url);
+  const id = target.pathname.match(/^\/subject\/(\d+)\/?$/)?.[1];
+  if (target.origin !== BOOK_BASE || !id) throw new Error(`未找到 ISBN 对应的图书：${normalized}`);
+  return { id, html: page.html };
+}
+
+export async function resolveBookIdByIsbn(isbn: string): Promise<string> {
+  return (await fetchIsbnPage(isbn)).id;
+}
+
+export async function getBookInfoByIsbn(isbn: string): Promise<BookDetail> {
+  const { id, html } = await fetchIsbnPage(isbn);
+  return getBookInfo(id, parseBookDetailHtml(html));
 }
 
 export async function searchBooks(
@@ -283,7 +296,7 @@ async function getBookTags(bookId: string): Promise<string[]> {
  * Get book detail from independent mobile, HTML, and tags sources. Any one of
  * the detail sources may fail without preventing the other from succeeding.
  */
-export async function getBookInfo(id: string): Promise<BookDetail> {
+export async function getBookInfo(id: string, page?: ParsedBookDetail): Promise<BookDetail> {
   const bookId = id.trim();
   if (!/^\d+$/.test(bookId)) throw new Error('书籍 ID 必须是纯数字');
 
@@ -292,7 +305,7 @@ export async function getBookInfo(id: string): Promise<BookDetail> {
     fetchJson<MobileBookResponse>(`https://m.douban.com/rexxar/api/v2/book/${bookId}`, {
       Referer: `https://m.douban.com/book/subject/${bookId}/`
     }),
-    fetchBookHtmlDetail(bookId),
+    page ?? fetchBookHtmlDetail(bookId),
     getBookTags(bookId)
   ]);
 
@@ -319,6 +332,15 @@ export async function getBookInfo(id: string): Promise<BookDetail> {
   const recommendations = blocked ? html?.recommendations ?? []
     : await resolveRecommendations('book', bookId, html?.recommendations, { warnings });
 
+  // Keep the existing numeric/boolean JSON fields for scripts, but identify
+  // placeholders. A real zero must take precedence over a stale HTML count.
+  const missing: NonNullable<BookDetail['missing']> = [];
+  function count(key: BookCount, value: unknown, fallback?: number): number {
+    const result = normalizeCount(value) ?? fallback;
+    if (result === undefined) missing.push(key);
+    return result ?? 0;
+  }
+  if (typeof mobile?.has_ebook !== 'boolean') missing.push('has_ebook');
   const mobileAuthor = normalizeList(mobile?.author);
   const mobileTranslator = normalizeList(mobile?.translator);
   const mobileProducer = normalizeList(mobile?.producers);
@@ -341,7 +363,7 @@ export async function getBookInfo(id: string): Promise<BookDetail> {
     rating: typeof mobile?.rating?.value === 'number' && mobile.rating.value > 0
       ? mobile.rating.value.toFixed(1)
       : html?.rating || '-',
-    rating_count: normalizeCount(mobile?.rating?.count) || html?.rating_count || 0,
+    rating_count: count('rating_count', mobile?.rating?.count, html?.rating_count),
     rating_distribution: html?.rating_distribution || [],
     author: mobileAuthor.length > 0 ? mobileAuthor.join(' / ') : html?.author || '-',
     translator: mobileTranslator.length > 0 ? mobileTranslator : html?.translator || [],
@@ -353,9 +375,10 @@ export async function getBookInfo(id: string): Promise<BookDetail> {
     price: normalizeScalar(mobile?.price) || html?.price || '-',
     binding: html?.binding || '-',
     isbn: html?.isbn || '-',
-    comment_count: normalizeCount(mobile?.comment_count),
-    review_count: normalizeCount(mobile?.review_count),
-    annotation_count: normalizeCount(mobile?.annotation_count),
+    comment_count: count('comment_count', mobile?.comment_count, html?.comment_count),
+    review_count: count('review_count', mobile?.review_count, html?.review_count),
+    annotation_count: count('annotation_count', mobile?.annotation_count),
+    ...(missing.length > 0 && { missing }),
     tags: remoteTags.length > 0 ? remoteTags : mobileTags.length > 0 ? mobileTags : html?.tags || [],
     summary: cleanText(mobile?.intro || mobile?.summary || '') || html?.summary || '-',
     author_intro: cleanText(mobile?.author_intro || '') || html?.author_intro || '-',

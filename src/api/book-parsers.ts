@@ -19,6 +19,8 @@ export interface ParsedBookDetail {
   original_title?: string;
   rating?: string;
   rating_count?: number;
+  comment_count?: number;
+  review_count?: number;
   rating_distribution?: number[];
   author?: string;
   translator?: string[];
@@ -56,7 +58,7 @@ function splitField(value: string): string[] {
 function parseRatingCount(block: string): number {
   const match = block.match(/<span[^>]*class=["'][^"']*\bpl\b[^"']*["'][^>]*>\s*\(([\s\S]*?)\)\s*<\/span>/i)
     || block.match(/<span[^>]*class=["'][^"']*color-gray[^"']*["'][^>]*>\s*\(([\s\S]*?)\)\s*<\/span>/i);
-  return Number(cleanText(match?.[1] ?? '').match(/\d+/)?.[0] ?? 0);
+  return parseCount(match?.[1] ?? '');
 }
 
 export function parseBookMediaList(html: string): ParsedBookListItem[] {
@@ -123,6 +125,9 @@ export function parseBookDetailHtml(html: string): ParsedBookDetail {
   const ratingCountMatch = html.match(/property=["']v:votes["'][^>]*>([\s\S]*?)<\/span>/i);
   const infoMatch = html.match(/<div[^>]*id=["']info["'][^>]*>([\s\S]*?)<\/div>/i);
   const infoHtml = infoMatch ? infoMatch[1] : '';
+  const comments = html.match(/href=["'](?:https:\/\/book\.douban\.com\/subject\/\d+\/)?comments\/?["'][^>]*>\s*全部\s*([\d,，]+)\s*条/i);
+  const reviews = html.match(/href=["'](?:https:\/\/book\.douban\.com\/subject\/\d+\/)?reviews\/?["'][^>]*>\s*全部\s*([\d,，]+)\s*条/i);
+  const fullCatalog = html.match(/<div[^>]*id=["']dir_\d+_full["'][^>]*>([\s\S]*?)<\/div>/i)?.[1];
 
   const hiddenSummaryMatch = html.match(/<div[^>]*class=["'][^"']*indent[^"']*["'][^>]*id=["']link-report["'][^>]*>[\s\S]*?<span[^>]*class=["'][^"']*all hidden[^"']*["'][^>]*>([\s\S]*?)<\/span>/i)
     || html.match(/<div[^>]*id=["']link-report["'][^>]*class=["'][^"']*indent[^"']*["'][^>]*>[\s\S]*?<span[^>]*class=["'][^"']*all hidden[^"']*["'][^>]*>([\s\S]*?)<\/span>/i);
@@ -148,12 +153,14 @@ export function parseBookDetailHtml(html: string): ParsedBookDetail {
     original_title: extractField(infoHtml, '原作名') || undefined,
     rating: ratingMatch ? cleanText(ratingMatch[1]) : undefined,
     rating_count: ratingCountMatch ? parseCount(ratingCountMatch[1]) : undefined,
+    comment_count: comments ? parseCount(comments[1]) : undefined,
+    review_count: reviews ? parseCount(reviews[1]) : undefined,
     rating_distribution: ratingDistribution.length === 5 ? ratingDistribution : undefined,
     author: extractField(infoHtml, '作者') || undefined,
     translator: splitField(extractField(infoHtml, '译者')),
     publisher: extractField(infoHtml, '出版社') || undefined,
     producer: splitField(extractField(infoHtml, '出品方')),
-    pubdate: extractField(infoHtml, '出版年') || undefined,
+    pubdate: extractField(infoHtml, '出版年') || extractField(infoHtml, '出版时间') || undefined,
     subtitle: extractField(infoHtml, '副标题') || undefined,
     pages: extractField(infoHtml, '页数') || undefined,
     price: extractField(infoHtml, '定价') || undefined,
@@ -171,7 +178,7 @@ export function parseBookDetailHtml(html: string): ParsedBookDetail {
         ? cleanText(normalSummaryMatch[1])
         : undefined,
     author_intro: extractSection(html, '作者简介') || undefined,
-    catalog: extractSection(html, '目录') || undefined,
+    catalog: cleanText(fullCatalog).replace(/(?:·\s*)+\(\s*收起\s*\)$/, '').trim() || extractSection(html, '目录') || undefined,
     cover: coverMatch?.[1],
     recommendations: parseSubjectRecommendations(html, 'book')
   };
