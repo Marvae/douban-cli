@@ -10,7 +10,7 @@ douban whoami    # 当前登录账号，修改记录时用这个账号
 douban config    # 查看是否另设了默认用户
 ```
 
-**`me`、`stats` 和 `export` 优先读取 `config --user` 指定的用户。** 这不会切换登录账号。备份前请先核对，或直接指定 `douban export USER_ID -o movies.json`。
+**`me`、`stats`、`export` 和 `calendar --watching` 优先读取 `config --user` 指定的用户。** 使用默认用户时，终端会显示用户 ID。设置默认用户不会切换登录账号，`sync` 和标记操作始终使用登录账号。备份也可以直接指定 `douban export USER_ID -o movies.json`。
 
 登录时默认选系统浏览器。网页已登录就按回车，否则输入 `o` 打开登录页。临时换浏览器用 `douban login --browser firefox`；多配置用户可用 `--browser chrome --profile "Profile 2"`，不能同时用 `--open`。
 

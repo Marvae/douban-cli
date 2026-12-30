@@ -159,8 +159,8 @@ async function runExport(
   const format = resolveFormat(opts.format, outputPath);
   const anonymousUser = userIdArg?.trim();
   if (opts.anonymous && !anonymousUser) throw new CliArgumentError('--anonymous 需要指定用户 ID（豆瓣主页网址 /people/ 后的部分）');
-  const { userId, cookies } = opts.anonymous && anonymousUser
-    ? { userId: anonymousUser, cookies: undefined }
+  const { userId, cookies, configured } = opts.anonymous && anonymousUser
+    ? { userId: anonymousUser, cookies: undefined, configured: false }
     : await resolveCollectionTarget(userIdArg, !opts.json);
   const sections = await readCollection({ kind, userId, cookies, statuses, limit, delayMs, spinner: !opts.json });
   for (const section of sections) {
@@ -183,7 +183,9 @@ async function runExport(
     console.log(JSON.stringify({ kind, path: destination, format, count, partial, warnings }));
     return;
   }
-  const breakdown = sections.map((section) => `${STATUS_LABELS[kind][section.status]} ${section.items.length}`).join(' · ');
+  const counts = sections.map(section => `${STATUS_LABELS[kind][section.status]} ${section.items.length}`);
+  if (configured) counts.unshift(`默认用户 ${userId}`);
+  const breakdown = counts.join(' · ');
   console.log(partial
     ? `⚠️ 结果不完整，已另存 ${count} 条（${breakdown}）到 ${destination}；未覆盖 ${outputPath}`
     : `✅ 已导出 ${count} 条（${breakdown}）到 ${destination}`);
@@ -206,7 +208,7 @@ async function runStats(kind: SubjectKind, opts: { year?: string; limit?: string
   if (year < 1900 || year > 3000) throw new CliArgumentError('年份格式不正确');
   const limit = parsePositiveIntAtMost(opts.limit, '--limit', DEFAULT_LIMIT, MAX_LIMIT);
   const delayMs = Math.round(parseDelaySeconds(opts.delay, 1) * 1000);
-  const { userId, cookies } = await resolveCollectionTarget(undefined, !opts.json);
+  const { userId, cookies, configured } = await resolveCollectionTarget(undefined, !opts.json);
   const stopBefore = `${year}-01-01`;
   const [section] = await readCollection({ kind, userId, cookies, statuses: ['collect'], limit, delayMs, stopBefore, spinner: !opts.json });
   const stat = calcStats(section.items, year);
@@ -225,7 +227,8 @@ async function runStats(kind: SubjectKind, opts: { year?: string; limit?: string
     return;
   }
   const { unit, stats } = NOUNS[kind];
-  console.log(`\n📊 ${year} 年${stats}统计${metadata.partial ? '（结果可能不完整）' : ''}`);
+  const owner = configured ? ` · 默认用户 ${userId}` : '';
+  console.log(`\n📊 ${year} 年${stats}统计${owner}${metadata.partial ? '（结果可能不完整）' : ''}`);
   console.log(`${label}: ${stat.total} ${unit}`);
   console.log(`已评分: ${stat.rated} ${unit} · 未评分: ${stat.unrated} ${unit} · 平均分: ${stat.avgScore}`);
   console.log('\n按月分布:');
@@ -244,7 +247,7 @@ function registerKind(parent: Command, kind: SubjectKind): void {
   parent
     .command('stats')
     .helpGroup(group)
-    .description(`我某一年的${stats}统计（均分只计已评分的记录）`)
+    .description(`默认用户或登录账号的年度${stats}统计（均分只计已评分的记录）`)
     .option('-y, --year <year>', '统计年份，默认今年')
     .option('-n, --limit <n>', `最多读取的${labels.collect}记录数（上限 ${MAX_LIMIT}）`, String(DEFAULT_LIMIT))
     .option('--delay <seconds>', '分页请求间隔（秒）', '1')
@@ -257,7 +260,7 @@ function registerKind(parent: Command, kind: SubjectKind): void {
   parent
     .command('export [userId]')
     .helpGroup(group)
-    .description(`导出${list}（默认导出自己的${labels.collect}/${labels.wish}/${labels.do}）`)
+    .description(`导出${list}（未指定用户时优先读取默认用户，含${labels.collect}/${labels.wish}/${labels.do}）`)
     .requiredOption('-o, --output <path>', '输出文件路径（.json、.csv 或 .md）；不完整时另存为 *.partial.*，退出码 2')
     .option('-f, --format <format>', '格式：json、csv、markdown（默认按扩展名推断）')
     .option(kind === 'movie' ? '--watched' : '--read', `只导出“${labels.collect}”`)

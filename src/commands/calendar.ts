@@ -66,7 +66,7 @@ export function registerCalendarCommand(program: Command): void {
   program.command('calendar [subjects...]')
     .helpGroup('电影:')
     .description('追剧日历：按豆瓣 ID、链接或剧名查询 TVmaze 参考排期（北京时间）')
-    .option('--watching', '读取豆瓣在看列表，向 TVmaze 查询剧名（不发送账号信息）')
+    .option('--watching', '读取默认用户或登录账号的在看列表，向 TVmaze 查询剧名（不发送账号信息）')
     .option('-n, --limit <n>', '在看条数（最多 10）', '5')
     .option('--from <date>', '起始日 YYYY-MM-DD，默认今天')
     .option('--days <n>', '天数（最多 14）', '7')
@@ -83,6 +83,7 @@ export function registerCalendarCommand(program: Command): void {
         const count = parsePositiveIntAtMost(opts.limit, '--limit', 5, 10);
         const target = await resolveCollectionTarget(undefined, !opts.json);
         userId = target.userId;
+        if (target.configured && !opts.json) console.log(`在看列表 · 默认用户 ${userId}`);
         const page = await getUserCollectionPageWithSession({ kind: 'movie', userId, status: 'do', count }, target.cookies);
         warnings.push(...page.warnings);
         if (page.nextStart !== null) warnings.push(`仅查询最近 ${page.items.length} 条在看记录`);

@@ -28,11 +28,11 @@ interface Options extends StatusOptions {
 /** Keep the verified identity and its session together throughout a read. */
 export async function resolveCollectionTarget(explicitUser: string | undefined, showSpinner: boolean) {
   const userId = (explicitUser ?? readConfig().user)?.trim();
-  if (userId) return { userId, cookies: await getOptionalSessionCookies() };
+  if (userId) return { userId, cookies: await getOptionalSessionCookies(), configured: explicitUser === undefined };
   if (explicitUser !== undefined) throw new CliArgumentError('用户 ID 不能为空');
   try {
     const auth = await withSpinner('正在识别当前登录用户...', () => ensureAuth(), showSpinner);
-    return { userId: auth.accountId, cookies: auth.cookies };
+    return { userId: auth.accountId, cookies: auth.cookies, configured: false };
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     throw new Error(`${message}；也可以用 douban config --user <id> 指定默认用户`, { cause: error });
@@ -56,8 +56,8 @@ async function showCollection(kind: SubjectKind, opts: Options, explicitUser?: s
   const [status] = pickStatuses(kind, opts);
   const page = parsePositiveInt(opts.page, '--page', 1);
   const limit = parsePositiveInt(opts.limit, '--limit', PAGE_SIZE);
-  const { userId, cookies } = await resolveCollectionTarget(explicitUser, !opts.json);
-  const owner = explicitUser ? `用户 ${userId} ` : '我';
+  const { userId, cookies, configured } = await resolveCollectionTarget(explicitUser, !opts.json);
+  const owner = configured ? `默认用户 ${userId} ` : explicitUser ? `用户 ${userId} ` : '我';
   const noun = kind === 'movie' ? '片单' : '书单';
   const label = STATUS_LABELS[kind][status];
   const load = async (current: number) => {
@@ -79,7 +79,7 @@ async function showCollection(kind: SubjectKind, opts: Options, explicitUser?: s
       return { ...result, hasMore: result.nextStart !== null };
     },
     renderPage: (items, current) => {
-      console.log(`\n${explicitUser ? '👤' : '🙋'} ${owner}的${noun} · ${label}（第 ${current} 页）\n`);
+      console.log(`\n${explicitUser || configured ? '👤' : '🙋'} ${owner}的${noun} · ${label}（第 ${current} 页）\n`);
       printCollectionItems(items, pageToOffset(current, limit));
     }
   });
@@ -102,7 +102,7 @@ export function registerCollectionCommands(program: Command, book: Command): voi
     list('user <userId>', '指定用户').action(withErrorHandler(([id]) => ({
       command: `${prefix}user`, target: `用户ID: ${id}`, suggestion: `可尝试：douban ${prefix}user <userId> --wish`
     }), (id, opts) => showCollection(kind, opts, id)));
-    list('me', '我').action(withErrorHandler({
+    list('me', '默认用户或登录账号').action(withErrorHandler({
       command: `${prefix}me`, suggestion: '可先运行 douban login 或 douban config --user <id>'
     }, opts => showCollection(kind, opts)));
   }
