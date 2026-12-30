@@ -4,6 +4,7 @@ import {
   createReview,
   decodeExplicitMutation,
   followUser,
+  unfollowUser,
   removeSubjectInterest,
   submitSubjectInterestForm
 } from '../api/mutations.ts';
@@ -95,17 +96,21 @@ describe('mutation contracts', () => {
     expect(fetchMock).toHaveBeenCalledOnce();
   });
 
-  it('uses a fallback only for an explicitly unsupported endpoint', async () => {
+  it.each([
+    ['follow', followUser, 'add'],
+    ['unfollow', unfollowUser, 'remove']
+  ] as const)('uses the correct %s fallback only for an unsupported endpoint', async (action, submit, fallback) => {
     const fetchMock = vi.fn()
       .mockResolvedValueOnce(new Response('missing', { status: 404 }))
       .mockResolvedValueOnce(Response.json({ r: 0 }));
     vi.stubGlobal('fetch', fetchMock);
 
-    await followUser('alice', 'dbcl2=follow-fallback', 'follow-ck');
+    await submit('alice', 'dbcl2=follow-fallback', 'follow-ck');
 
     expect(fetchMock).toHaveBeenCalledTimes(2);
-    expect(String(fetchMock.mock.calls[0][0])).toContain('/j/contact/follow/alice');
-    expect(String(fetchMock.mock.calls[1][0])).toContain('/j/contact/add');
+    expect(String(fetchMock.mock.calls[0][0])).toContain(`/j/contact/${action}/alice`);
+    expect(String(fetchMock.mock.calls[1][0])).toContain(`/j/contact/${fallback}`);
+    expect(requestBody(fetchMock, 1).get('people_id')).toBe('alice');
     expect(requestHeaders(fetchMock, 0).get('Origin')).toBe('https://www.douban.com');
   });
 

@@ -4,10 +4,10 @@ import { formEncode } from '../utils/parsing.js';
 
 type JsonObject = Record<string, unknown>;
 
-interface MutationEndpoint<T> {
+interface MutationEndpoint {
   url: string;
   referer: string;
-  decode: (payload: JsonObject) => T;
+  decode: (payload: JsonObject) => JsonObject;
 }
 
 class MutationHttpError extends Error {
@@ -140,11 +140,11 @@ function validateMutationUrl(rawUrl: string): URL {
   return url;
 }
 
-async function postForm<T>(
-  endpoint: MutationEndpoint<T>,
+async function postForm(
+  endpoint: MutationEndpoint,
   data: Record<string, string | undefined>,
   cookies: string
-): Promise<T> {
+): Promise<JsonObject> {
   const url = validateMutationUrl(endpoint.url);
   const referer = validateMutationUrl(endpoint.referer);
   if (url.origin !== referer.origin) {
@@ -186,11 +186,12 @@ function ckCacheKey(cookies: string): string {
 }
 
 function getCachedCk(cookies: string): string | null {
-  const entry = ckCache.get(ckCacheKey(cookies));
+  const key = ckCacheKey(cookies);
+  const entry = ckCache.get(key);
   if (!entry) return null;
 
   if (entry.expiresAt <= Date.now()) {
-    ckCache.delete(ckCacheKey(cookies));
+    ckCache.delete(key);
     return null;
   }
 
@@ -205,10 +206,6 @@ function cacheCk(cookies: string, ck: string): void {
     value,
     expiresAt: Date.now() + CK_CACHE_TTL_MS
   });
-}
-
-function clearCachedCk(cookies: string): void {
-  ckCache.delete(ckCacheKey(cookies));
 }
 
 function isCkRelatedError(error: unknown): boolean {
@@ -232,7 +229,7 @@ async function withCkRetry<T>(
   } catch (error) {
     if (!isCkRelatedError(error)) throw error;
 
-    clearCachedCk(cookies);
+    ckCache.delete(ckCacheKey(cookies));
     const refreshedCk = await resolveCk(cookies, undefined, subjectId, {
       forceRefresh: true,
       subjectBaseUrl
@@ -260,42 +257,20 @@ async function resolveCk(
   subjectId?: string,
   options: ResolveCkOptions = {}
 ): Promise<string> {
-  const forceRefresh = options.forceRefresh === true;
-
-  if (!forceRefresh) {
+  if (!options.forceRefresh) {
     const cached = getCachedCk(cookies);
     if (cached) return cached;
-
-    const provided = existingCk?.trim();
+    const provided = existingCk?.trim() || extractCookieValue(cookies, 'ck');
     if (provided) {
       cacheCk(cookies, provided);
       return provided;
     }
-
-    const ckInCookieHeader = extractCookieValue(cookies, 'ck');
-    if (ckInCookieHeader) {
-      cacheCk(cookies, ckInCookieHeader);
-      return ckInCookieHeader;
-    }
   }
 
-  if (subjectId) {
-    const subjectBaseUrl = options.subjectBaseUrl || BASE;
-    validateMutationUrl(subjectBaseUrl);
-    const subjectHtml = await fetchHtml(`${subjectBaseUrl}/subject/${subjectId}/`, {
-      Referer: subjectBaseUrl,
-      Cookie: cookies
-    });
-    const ck = extractCkFromHtml(subjectHtml);
-    cacheCk(cookies, ck);
-    return ck;
-  }
-
-  const homeHtml = await fetchHtml('https://www.douban.com/', {
-    Referer: 'https://www.douban.com/',
-    Cookie: cookies
-  });
-  const ck = extractCkFromHtml(homeHtml);
+  const referer = subjectId ? options.subjectBaseUrl || BASE : 'https://www.douban.com/';
+  validateMutationUrl(referer);
+  const url = subjectId ? `${referer}/subject/${subjectId}/` : referer;
+  const ck = extractCkFromHtml(await fetchHtml(url, { Referer: referer, Cookie: cookies }));
   cacheCk(cookies, ck);
   return ck;
 }
@@ -304,20 +279,6 @@ function validateSubjectId(subjectId: string): string {
   const id = subjectId.trim();
   if (!/^\d+$/.test(id)) throw new Error('条目 ID 必须是纯数字');
   return id;
-}
-
-function subjectEndpoint<T>(
-  descriptor: SubjectActionDescriptor,
-  subjectId: string,
-  path: string,
-  decode: (payload: JsonObject) => T
-): MutationEndpoint<T> {
-  const baseUrl = validateMutationUrl(descriptor.baseUrl).origin;
-  return {
-    url: `${baseUrl}${path}`,
-    referer: `${baseUrl}/subject/${subjectId}/`,
-    decode
-  };
 }
 
 /**
@@ -332,13 +293,14 @@ export async function submitSubjectInterestForm(
   existingCk?: string
 ): Promise<void> {
   const id = validateSubjectId(subjectId);
-  await withCkRetry(cookies, existingCk, id, async (ck) => {
-    await postForm(
-      subjectEndpoint(descriptor, id, `/j/subject/${id}/interest`, decodeRZeroMutation),
-      { ...fields, ck },
-      cookies
-    );
-  }, descriptor.baseUrl);
+  const origin = validateMutationUrl(descriptor.baseUrl).origin;
+  await withCkRetry(cookies, existingCk, id, async ck => {
+    await postForm({
+      url: `${origin}/j/subject/${id}/interest`,
+      referer: `${origin}/subject/${id}/`,
+      decode: decodeRZeroMutation
+    }, { ...fields, ck }, cookies);
+  }, origin);
 }
 
 /**
@@ -418,68 +380,30 @@ export async function createReview(
   });
 }
 
-export async function followUser(userId: string, cookies: string, existingCk?: string): Promise<void> {
+async function changeContact(action: 'follow' | 'unfollow', userId: string, cookies: string, existingCk?: string) {
   const id = userId.trim();
   if (!id) throw new Error('用户 ID 不能为空');
-
-  await withCkRetry(cookies, existingCk, undefined, async (ck) => {
+  const endpoint = (path: string) => ({
+    url: `https://www.douban.com/j/contact/${path}`,
+    referer: 'https://www.douban.com/',
+    decode: decodeExplicitMutation
+  });
+  await withCkRetry(cookies, existingCk, undefined, async ck => {
     try {
-      await postForm(
-        {
-          url: `https://www.douban.com/j/contact/follow/${encodeURIComponent(id)}`,
-          referer: 'https://www.douban.com/',
-          decode: decodeExplicitMutation
-        },
-        { ck },
-        cookies
-      );
-      return;
+      await postForm(endpoint(`${action}/${encodeURIComponent(id)}`), { ck }, cookies);
     } catch (error) {
-      if (isCkRelatedError(error)) throw error;
-      if (!isUnsupportedEndpointError(error)) throw error;
-      debug('mutations', 'follow endpoint unsupported; using add fallback');
-      await postForm(
-        {
-          url: 'https://www.douban.com/j/contact/add',
-          referer: 'https://www.douban.com/',
-          decode: decodeExplicitMutation
-        },
-        { ck, people_id: id },
-        cookies
-      );
+      if (isCkRelatedError(error) || !isUnsupportedEndpointError(error)) throw error;
+      const fallback = action === 'follow' ? 'add' : 'remove';
+      debug('mutations', `${action} endpoint unsupported; using ${fallback} fallback`);
+      await postForm(endpoint(fallback), { ck, people_id: id }, cookies);
     }
   });
 }
 
-export async function unfollowUser(userId: string, cookies: string, existingCk?: string): Promise<void> {
-  const id = userId.trim();
-  if (!id) throw new Error('用户 ID 不能为空');
+export function followUser(userId: string, cookies: string, existingCk?: string) {
+  return changeContact('follow', userId, cookies, existingCk);
+}
 
-  await withCkRetry(cookies, existingCk, undefined, async (ck) => {
-    try {
-      await postForm(
-        {
-          url: `https://www.douban.com/j/contact/unfollow/${encodeURIComponent(id)}`,
-          referer: 'https://www.douban.com/',
-          decode: decodeExplicitMutation
-        },
-        { ck },
-        cookies
-      );
-      return;
-    } catch (error) {
-      if (isCkRelatedError(error)) throw error;
-      if (!isUnsupportedEndpointError(error)) throw error;
-      debug('mutations', 'unfollow endpoint unsupported; using remove fallback');
-      await postForm(
-        {
-          url: 'https://www.douban.com/j/contact/remove',
-          referer: 'https://www.douban.com/',
-          decode: decodeExplicitMutation
-        },
-        { ck, people_id: id },
-        cookies
-      );
-    }
-  });
+export function unfollowUser(userId: string, cookies: string, existingCk?: string) {
+  return changeContact('unfollow', userId, cookies, existingCk);
 }
