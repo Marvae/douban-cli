@@ -6,69 +6,28 @@ import {
   getSubjectRecord,
   removeSubjectRecord,
   type RecordChange,
-  type RecordPatch,
-  type SubjectRecord
+  type RecordPatch
 } from '../api/record.js';
 import type { SubjectActionKind, SubjectInterest } from '../api/mutations.js';
 import { resolveBookIdByIsbn } from '../api/book.js';
 import { getSubjectTitle } from '../api/subject.js';
-import { ask, canPrompt } from '../ui/prompt.js';
+import { canPrompt } from '../ui/prompt.js';
+import { readEditFile, STATUS_KEYS } from './edit-file.js';
+import { describeRecord } from '../ui/record-editor.js';
+import { commentPatch, nextDelayMs, runReview, type Operation, type WriteItem, type WriteTarget } from './record-review.js';
 import { withSpinner } from '../ui/spinner.js';
-import { CliArgumentError, withErrorHandler } from '../utils/error.js';
+import { CliArgumentError, createErrorPayload, withErrorHandler } from '../utils/error.js';
 import { formatResolvedLabel, parseSubjectRef, resolveSubject } from './resolve.js';
 import { parseDelaySeconds, sleep } from '../utils/timing.js';
 import { formatStars, STATUS_LABELS, subjectLabel } from '../ui/output.js';
 
 type Status = Exclude<SubjectInterest, 'none'>;
 
-interface KindProfile {
-  kind: SubjectActionKind;
-  prefix: string;
-  noun: string;
-  /** Measure word for the noun: 部 for films, 本 for books. */
-  measure: string;
-  example: string;
-  statusLabels: Record<SubjectInterest, string>;
-  statusFlags: Array<{ flag: string; key: string; status: Status }>;
-}
-
-const PROFILES: Record<SubjectActionKind, KindProfile> = {
-  movie: {
-    kind: 'movie',
-    prefix: '',
-    noun: '电影',
-    measure: '部',
-    example: '1292052',
-    statusLabels: STATUS_LABELS.movie,
-    statusFlags: [
-      { flag: '--wish', key: 'wish', status: 'wish' },
-      { flag: '--watched', key: 'watched', status: 'collect' },
-      { flag: '--watching', key: 'watching', status: 'do' }
-    ]
-  },
-  book: {
-    kind: 'book',
-    prefix: 'book ',
-    noun: '图书',
-    measure: '本',
-    example: '2567698',
-    statusLabels: STATUS_LABELS.book,
-    statusFlags: [
-      { flag: '--wish', key: 'wish', status: 'wish' },
-      { flag: '--read', key: 'read', status: 'collect' },
-      { flag: '--reading', key: 'reading', status: 'do' }
-    ]
-  }
-};
-
-interface WriteTarget {
-  ref: { id?: string; isbn?: string };
-  title?: string;
-}
-
-interface WriteItem extends WriteTarget {
-  patch: RecordPatch;
-}
+const PROFILES = {
+  movie: { kind: 'movie', prefix: '', noun: '电影', measure: '部', example: '1292052' },
+  book: { kind: 'book', prefix: 'book ', noun: '图书', measure: '本', example: '2567698' }
+} as const;
+type KindProfile = typeof PROFILES[SubjectActionKind];
 
 interface WriteOptions {
   file?: string;
@@ -80,20 +39,15 @@ interface WriteOptions {
   public?: boolean;
 }
 
-/**
- * The subject of a single write: an ID, an ISBN for books or a title. A title
- * found by search is written only after the user confirms it in a terminal
- * (or picks a book edition from a list); a dry run just previews it. Returns
- * null when the user declines.
- */
-async function singleTarget(kind: SubjectActionKind, input: string | undefined, opts: WriteOptions): Promise<WriteTarget | null> {
-  const target = await resolveSubject(kind, input ?? '', Boolean(opts.json), { prompt: !opts.dryRun });
-  if (!target.searched || opts.dryRun || target.picked) return { ref: { id: target.id }, title: target.title };
-  const label = formatResolvedLabel(target);
-  if (!canPrompt()) throw new CliArgumentError(`按名称修改需要在终端里确认；请改用 ID${kind === 'book' ? ' 或 ISBN' : ''}：${label}`);
-  if (!/^y/i.test(await ask(`将修改 ${label}，确认吗？[y/N] `))) {
-    console.log('已取消');
-    return null;
+function interactive(opts: WriteOptions): boolean {
+  return !opts.json && !opts.dryRun && canPrompt();
+}
+
+/** Picking a match identifies the subject; only the final preview authorizes a write. */
+async function singleTarget(kind: SubjectActionKind, input: string | undefined, opts: WriteOptions): Promise<WriteTarget> {
+  const target = await resolveSubject(kind, input ?? '', Boolean(opts.json), { prompt: interactive(opts), requireChoice: true });
+  if (target.searched && !opts.dryRun && !interactive(opts)) {
+    throw new CliArgumentError(`按名称修改需要交互确认；请改用 ID${kind === 'book' ? ' 或 ISBN' : ''}：${formatResolvedLabel(target)}`);
   }
   return { ref: { id: target.id }, title: target.title };
 }
@@ -112,11 +66,8 @@ function batchTargets(kind: SubjectActionKind, filePath: string): WriteTarget[] 
   return readBatchLines(filePath).map((line) => ({ ref: parseSubjectRef(kind, line.split(/[\s,]/)[0] || '') }));
 }
 
-/** The batch lines, or the single target; empty when the user declines a title match. */
 async function writeTargets(kind: SubjectActionKind, id: string | undefined, opts: WriteOptions): Promise<WriteTarget[]> {
-  if (opts.file) return batchTargets(kind, String(opts.file));
-  const target = await singleTarget(kind, id, opts);
-  return target ? [target] : [];
+  return opts.file ? batchTargets(kind, opts.file) : [await singleTarget(kind, id, opts)];
 }
 
 function splitBatchLine(kind: SubjectActionKind, line: string, format: string): [WriteTarget, string] {
@@ -145,46 +96,26 @@ function rejectMixedInput(opts: WriteOptions, hasInlineInput: boolean): void {
   if (opts.file && hasInlineInput) throw new CliArgumentError('--file 不能与单条模式参数同时使用');
 }
 
-function nextDelayMs(index: number, total: number, delaySeconds: number): number {
-  if (index >= total - 1) return 0;
-  if (Number.isFinite(delaySeconds)) return Math.round(delaySeconds * 1000);
-  return Math.round((1 + Math.random()) * 1000);
-}
-
-function describeRecord(record: SubjectRecord, profile: KindProfile): string {
-  const parts = [profile.statusLabels[record.status]];
-  if (record.rating) parts.push(formatStars(record.rating));
-  if (record.tags.length > 0) parts.push(`标签:${record.tags.join(' ')}`);
-  if (record.status !== 'none') parts.push(record.private ? '仅自己可见' : '公开');
-  if (record.comment) parts.push(`“${record.comment.length > 30 ? `${record.comment.slice(0, 30)}…` : record.comment}”`);
-  return parts.join(' · ');
-}
-
 /** Best-effort title lookup run alongside a write; a failure just omits the title. */
 function lookupTitle(kind: SubjectActionKind, id: string): Promise<string | undefined> {
   return getSubjectTitle(kind, id).catch(() => undefined);
 }
 
-function describeChange(change: RecordChange, profile: KindProfile): string {
-  const after = describeRecord(change.after, profile);
+function describeChange(change: RecordChange): string {
+  const after = describeRecord(change.after);
   if (!change.changed) return `无变化（${after}）`;
   const prefix = change.dryRun ? '[预览，未提交] ' : '';
-  return `${prefix}${describeRecord(change.before, profile)} → ${after}`;
+  return `${prefix}${describeRecord(change.before)} → ${after}`;
 }
 
-/**
- * Run writes sequentially with a pause between items. Failures do not stop
- * the batch and are never retried; the exit code is non-zero if any failed.
- */
-async function runWrites(
-  items: WriteItem[],
-  opts: WriteOptions,
-  profile: KindProfile,
-  write: (id: string, patch: RecordPatch, cookies: string, ck?: string) => Promise<RecordChange>
-): Promise<void> {
+async function runWrites(items: WriteItem[], opts: WriteOptions, profile: KindProfile, operation: Operation = 'patch'): Promise<void> {
   const delaySeconds = parseDelaySeconds(opts.delay);
+  const review = interactive(opts);
+  if (!review && operation === 'editor') throw new CliArgumentError('编辑需要交互式终端');
   const auth = await withSpinner('正在检查登录状态...', () => ensureAuth(), !opts.json);
-  const results: Array<{ id?: string; isbn?: string; title?: string; ok: boolean; changed?: boolean; dryRun?: boolean; before?: SubjectRecord; after?: SubjectRecord; error?: string }> = [];
+  if (review) return runReview(items, profile.kind, operation, auth, delaySeconds);
+  const options = { dryRun: opts.dryRun, ck: auth.ck };
+  const results = [];
 
   for (let index = 0; index < items.length; index += 1) {
     const item = items[index];
@@ -194,16 +125,23 @@ async function runWrites(
       const [change, title] = await withSpinner(`正在处理 ${name}...`, async () => {
         const id = item.ref.id ?? await resolveBookIdByIsbn(isbn ?? '');
         return Promise.all([
-          write(id, item.patch, auth.cookies, auth.ck),
+          operation === 'remove' ? removeSubjectRecord(profile.kind, id, auth.cookies, options)
+            : editSubjectRecord(profile.kind, id, operation === 'comment' ? before => commentPatch(before, item.patch) : item.patch, auth.cookies, options),
           item.title ? Promise.resolve(item.title) : lookupTitle(profile.kind, id)
         ]);
       }, !opts.json);
       results.push({ id: change.after.id, ...(isbn ? { isbn } : {}), ...(title ? { title } : {}), ok: true, ...change });
-      if (!opts.json) console.log(`✓ ${subjectLabel(change.after.id, title)} ${describeChange(change, profile)}`);
+      if (!opts.json) console.log(`✓ ${subjectLabel(change.after.id, title)} ${describeChange(change)}`);
     } catch (error) {
-      const message = error instanceof Error ? error.message : String(error);
-      results.push({ ...item.ref, ok: false, error: message });
+      const { code, message } = createErrorPayload(error, { command: profile.prefix + 'record' }).error;
+      results.push({ ...item.ref, ok: false, error: message, code });
       if (!opts.json) console.error(`✗ ${name}: ${message}`);
+      if (code === 'RATE_LIMITED' || code === 'AUTH_REQUIRED' || (error instanceof Error && 'code' in error && error.code === 'CHALLENGE')) {
+        for (const pending of items.slice(index + 1)) {
+          results.push({ ...pending.ref, ok: false, attempted: false, code: 'NOT_ATTEMPTED', error: '批量操作已停止' });
+        }
+        break;
+      }
     }
     const delayMs = nextDelayMs(index, items.length, delaySeconds);
     if (delayMs > 0) await sleep(delayMs);
@@ -223,19 +161,42 @@ function addWriteOptions(command: Command, batchHelp: string): Command {
     .option('--dry-run', '预览修改和可见性，不提交')
     .option('--file <path>', batchHelp)
     .option('--delay <seconds>', '批量请求间隔（秒），默认随机 1-2 秒')
-    .option('--json', '以 JSON 输出');
+    .option('--json', '以 JSON 输出，不询问确认')
+    .addHelpText('after', '\n交互终端先预览：输入编号编辑，私密修改回车提交，公开需输入 y。管道或 --json 请先用 --dry-run。');
 }
 
 function registerKindCommands(parent: Command, profile: KindProfile): void {
-  const { kind, prefix, noun, measure, example, statusLabels, statusFlags } = profile;
+  const { kind, prefix, noun, measure, example } = profile;
+  const statusLabels = STATUS_LABELS[kind];
+  const keys = STATUS_KEYS[kind];
+  const statusFlags = (Object.keys(keys) as Status[]).map(status => ({ status, key: keys[status], flag: `--${keys[status]}` }));
   // Writes take what the matching reads take: an ID or title, and an ISBN for books.
   const subjectArg = kind === 'book' ? 'query' : 'id-or-title';
   const missing = `请提供${noun}（ID${kind === 'book' ? '、ISBN' : ''}或名称）或使用 --file`;
   const group = (command: Command) => command.helpGroup('写入操作:');
   const statusHelp = statusFlags.map(({ flag }) => flag).join(' / ');
 
+  const edit = group(parent.command(`edit [${subjectArg}]`))
+    .description(`交互编辑${noun}记录，或预览并提交 JSON 草稿 [需登录]`)
+    .option('--file <path>', 'JSON 数组：id、status、可选 score、comment、tags、private；- 从标准输入预览')
+    .option('--private', '仅自己可见（新增默认私密）')
+    .option('--public', '公开，需要输入 y 确认')
+    .option('--delay <seconds>', '条目间隔（秒），默认随机 1-2 秒')
+    .option('--dry-run', '只预览文件，不提交')
+    .option('--json', '以 JSON 输出文件预览，需与 --dry-run 同用')
+    .addHelpText('after', `\nstatus: ${statusFlags.map(flag => flag.key).join(' / ')}。预览时输入编号编辑，-编号跳过，q 取消。`);
+  edit.action(withErrorHandler({ command: `${prefix}edit` }, async (id: string | undefined, opts) => {
+    rejectMixedInput(opts, Boolean(id));
+    if (!id && !opts.file) throw new CliArgumentError(missing);
+    if (opts.file === '-' && !opts.dryRun) throw new CliArgumentError('标准输入仅允许 --dry-run 预览');
+    if (!interactive(opts) && !(opts.file && opts.dryRun)) throw new CliArgumentError('edit 需要交互式终端；仅预览请用 --file 和 --dry-run');
+    const patch = sharedPatch(opts);
+    if (opts.file) return runWrites(readEditFile(opts.file, kind, patch.private), opts, profile);
+    await runWrites([{ ...await singleTarget(kind, id, opts), patch }], opts, profile, 'editor');
+  }));
+
   const mark = group(parent.command(`mark [${subjectArg}]`))
-    .description(`标记${noun}状态（${statusFlags.map(({ status }) => statusLabels[status]).join('/')}），保留原有评分、短评和标签 [需登录]`);
+    .description(`标记${noun}状态（${statusFlags.map(({ status }) => statusLabels[status]).join('/')}），终端中不指定状态则进入编辑 [需登录]`);
   for (const { flag, status } of statusFlags) mark.option(flag, `标记为“${statusLabels[status]}”`);
   addWriteOptions(mark, `批量模式：每行一个${kind === 'book' ? ' ID 或 ISBN' : '条目 ID'}`).action(withErrorHandler({
     command: `${prefix}mark`,
@@ -244,19 +205,18 @@ function registerKindCommands(parent: Command, profile: KindProfile): void {
   }, async (id: string | undefined, opts) => {
     rejectMixedInput(opts, Boolean(id));
     const selected = statusFlags.filter(({ key }) => opts[key]);
-    if (selected.length !== 1) throw new CliArgumentError(`必须且只能选择 ${statusHelp} 之一`);
+    const startEditing = !selected.length && id && interactive(opts);
+    if (!startEditing && selected.length !== 1) throw new CliArgumentError(`必须且只能选择 ${statusHelp} 之一`);
     if (!id && !opts.file) throw new CliArgumentError(missing);
-    const patch = { ...sharedPatch(opts), status: selected[0].status };
+    const patch = { ...sharedPatch(opts), status: selected[0]?.status };
     const targets = await writeTargets(kind, id, opts);
-    if (targets.length === 0) return;
-    await runWrites(targets.map((target) => ({ ...target, patch })), opts, profile, (subjectId, itemPatch, cookies, ck) => (
-      editSubjectRecord(kind, subjectId, itemPatch, cookies, { dryRun: opts.dryRun, ck })
-    ));
+    await runWrites(targets.map(target => ({ ...target, patch })), opts, profile, startEditing ? 'editor' : 'patch');
   }));
 
   const rate = group(parent.command(`rate [${subjectArg}] [comment]`))
-    .description(`给${noun}评分（1-5），并标记为“${statusLabels.collect}”；短评可选 [需登录]`)
-    .option('--score <score>', '单条模式评分（1-5）');
+    .description(`给${noun}评分（1-5），默认标记为“${statusLabels.collect}”；短评可选 [需登录]`)
+    .option('--score <score>', '单条模式评分（1-5）')
+    .option(`--${keys.do}`, `评分同时标为“${statusLabels.do}”，批量时适用于全部条目`);
   addWriteOptions(rate, '批量模式：每行 <id>,<score>，短评可写在后面').action(withErrorHandler({
     command: `${prefix}rate`,
     options: '评分范围：1-5；短评可选',
@@ -264,7 +224,7 @@ function registerKindCommands(parent: Command, profile: KindProfile): void {
   }, async (id: string | undefined, comment: string | undefined, opts) => {
     rejectMixedInput(opts, Boolean(id || comment || opts.score));
     if (!id && !opts.file) throw new CliArgumentError(missing);
-    const shared = sharedPatch(opts);
+    const shared: RecordPatch = { ...sharedPatch(opts), status: opts[keys.do] ? 'do' : 'collect' };
     const withComment = (patch: RecordPatch, text: string): RecordPatch => {
       const body = text.trim();
       return body ? { ...patch, comment: body } : patch;
@@ -276,17 +236,14 @@ function registerKindCommands(parent: Command, profile: KindProfile): void {
         const split = rest.search(/[,\t]/);
         const score = split < 0 ? rest : rest.slice(0, split);
         const text = split < 0 ? '' : rest.slice(split + 1);
-        return { ...target, patch: withComment({ ...shared, status: 'collect', rating: parseScore(score) }, text) };
+        return { ...target, patch: withComment({ ...shared, rating: parseScore(score) }, text) };
       });
     } else {
       const rating = parseScore(opts.score);
       const target = await singleTarget(kind, id, opts);
-      if (!target) return;
-      items = [{ ...target, patch: withComment({ ...shared, status: 'collect', rating }, String(comment ?? '')) }];
+      items = [{ ...target, patch: withComment({ ...shared, rating }, String(comment ?? '')) }];
     }
-    await runWrites(items, opts, profile, (subjectId, itemPatch, cookies, ck) => (
-      editSubjectRecord(kind, subjectId, itemPatch, cookies, { dryRun: opts.dryRun, ck })
-    ));
+    await runWrites(items, opts, profile);
   }));
 
   const comment = group(parent.command(`comment [${subjectArg}] [text]`))
@@ -310,22 +267,17 @@ function registerKindCommands(parent: Command, profile: KindProfile): void {
       const body = String(text ?? '').trim();
       if (!body) throw emptyComment;
       const target = await singleTarget(kind, id, opts);
-      if (!target) return;
       items = [{ ...target, patch: { ...shared, comment: body } }];
     }
-    await runWrites(items, opts, profile, (subjectId, itemPatch, cookies, ck) => (
-      editSubjectRecord(kind, subjectId, (before) => (
-        before.status === 'none' ? { ...itemPatch, status: 'collect' } : itemPatch
-      ), cookies, { dryRun: opts.dryRun, ck })
-    ));
+    await runWrites(items, opts, profile, 'comment');
   }));
 
   const unmark = group(parent.command(`unmark [${subjectArg}]`))
-    .description(`取消${noun}标记（同时删除评分、短评和标签） [需登录]`)
+    .description(`取消${noun}标记，同时删除评分、短评和标签（交互终端需输入 y） [需登录]`)
     .option('--dry-run', '只预览修改，不提交')
     .option('--file <path>', `批量模式：每行一个${kind === 'book' ? ' ID 或 ISBN' : '条目 ID'}`)
     .option('--delay <seconds>', '批量请求间隔（秒），默认随机 1-2 秒')
-    .option('--json', '以 JSON 输出');
+    .option('--json', '以 JSON 输出，不询问确认');
   unmark.action(withErrorHandler({
     command: `${prefix}unmark`,
     suggestion: `可尝试：douban ${prefix}unmark ${example} --dry-run`
@@ -333,10 +285,7 @@ function registerKindCommands(parent: Command, profile: KindProfile): void {
     rejectMixedInput(opts, Boolean(id));
     if (!id && !opts.file) throw new CliArgumentError(missing);
     const targets = await writeTargets(kind, id, opts);
-    if (targets.length === 0) return;
-    await runWrites(targets.map((target) => ({ ...target, patch: {} })), opts, profile, (subjectId, _patch, cookies, ck) => (
-      removeSubjectRecord(kind, subjectId, cookies, { dryRun: opts.dryRun, ck })
-    ));
+    await runWrites(targets.map(target => ({ ...target, patch: {} })), opts, profile, 'remove');
   }));
 
   // Reading your own record is not a write: it sits with the account or book reads.

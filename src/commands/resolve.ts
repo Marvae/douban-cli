@@ -23,6 +23,8 @@ export interface ResolvedSubject {
 export interface ResolveOptions {
   /** When false, never ask which match to use. Default: prompt in a terminal unless quiet. */
   prompt?: boolean;
+  /** A write must never pick a candidate on an empty answer. */
+  requireChoice?: boolean;
 }
 
 const NOUN = { movie: '电影', book: '图书' } as const;
@@ -119,11 +121,11 @@ function formatChoiceWarning(
   return `未找到与“${query}”完全同名的${NOUN[kind]}，已匹配 ${chosen.id}：《${chosen.title}》。搜索结果：${list}`;
 }
 
-async function askChoiceIndex(count: number): Promise<number | null> {
+async function askChoiceIndex(count: number, required = false): Promise<number | null> {
   while (true) {
-    const answer = (await ask('编号，回车用 1，q 取消：')).toLowerCase();
+    const answer = (await ask(required ? '请输入条目编号，q 取消：' : '编号，回车用 1，q 取消：')).toLowerCase();
     if (answer === 'q' || answer === 'n') return null;
-    if (answer === '') return 0;
+    if (!answer && !required) return 0;
     const index = Number(answer);
     if (Number.isInteger(index) && index >= 1 && index <= count) return index - 1;
     console.error(`请输入 1-${count} 的编号`);
@@ -179,7 +181,8 @@ async function pickResolved(
   const { choices, sameTitle } = matchingChoices(kind, query, candidates);
   if (choices.length === 0) throw new Error(`未找到${NOUN[kind]}：${query}`);
 
-  const shouldPrompt = options.prompt !== false && canPrompt() && choices.length > 1;
+  const shouldPrompt = !quiet && options.prompt !== false && canPrompt()
+    && (choices.length > 1 || (options.requireChoice && !sameTitle));
   let index = 0;
   let picked = false;
 
@@ -191,7 +194,7 @@ async function pickResolved(
     choices.forEach((item, choiceIndex) => {
       console.error(`  ${choiceIndex + 1}  ${formatChoice(item, !sameTitle)}`);
     });
-    const selected = await askChoiceIndex(choices.length);
+    const selected = await askChoiceIndex(choices.length, options.requireChoice);
     if (selected === null) throw new CliArgumentError('已取消');
     index = selected;
     picked = true;

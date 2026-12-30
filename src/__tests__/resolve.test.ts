@@ -141,19 +141,15 @@ describe('resolveSubject', () => {
     await expect(resolveSubject('book', '三体', false)).rejects.toThrow('已取消');
   });
 
-  it('still prompts in a terminal even when stdout is JSON', async () => {
+  it('returns candidates without prompting in JSON mode even in a terminal', async () => {
     mocks.getOptionalSessionCookies.mockResolvedValue(undefined);
     mocks.searchBooks.mockResolvedValue(threeBody);
     mocks.canPrompt.mockReturnValue(true);
-    mocks.ask.mockResolvedValue('2');
-    vi.spyOn(console, 'error').mockImplementation(() => undefined);
-    vi.spyOn(console, 'log').mockImplementation(() => undefined);
 
-    await expect(resolveSubject('book', '三体', true)).resolves.toMatchObject({
-      id: '6414884',
-      picked: true
+    await expect(resolveSubject('book', '三体', true)).rejects.toMatchObject({
+      code: 'AMBIGUOUS', matches: [expect.objectContaining({ id: '2567698' }), expect.objectContaining({ id: '6414884' })]
     });
-    expect(mocks.ask).toHaveBeenCalledWith('编号，回车用 1，q 取消：');
+    expect(mocks.ask).not.toHaveBeenCalled();
   });
 
   it('lists search hits when the title does not match exactly', async () => {

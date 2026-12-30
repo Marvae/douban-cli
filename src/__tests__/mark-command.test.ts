@@ -32,7 +32,8 @@ vi.mock('../api/subject.js', async (importOriginal) => ({
   getSubjectTitle: mocks.getSubjectTitle
 }));
 vi.mock('../ui/prompt.js', () => ({ canPrompt: mocks.canPrompt, ask: mocks.ask }));
-vi.mock('../api/record.js', () => ({
+vi.mock('../api/record.js', async (importOriginal) => ({
+  ...await importOriginal<typeof import('../api/record.ts')>(),
   editSubjectRecord: mocks.editSubjectRecord,
   getSubjectRecord: mocks.getSubjectRecord,
   removeSubjectRecord: mocks.removeSubjectRecord
@@ -80,7 +81,7 @@ describe('mark commands', () => {
   });
 
   describe('choosing the subject', () => {
-    const record = (id: string, status: string) => ({ kind: 'movie', id, url: '', status, rating: 0, tags: [], private: false, comment: '' });
+    const record = (id: string, status: string) => ({ kind: 'movie', id, url: '', status, rating: null, tags: [], private: false, comment: '' });
     const directories: string[] = [];
     const batchFile = (contents: string) => {
       const directory = mkdtempSync(path.join(os.tmpdir(), 'douban-mark-'));
@@ -101,7 +102,9 @@ describe('mark commands', () => {
     function setUp(): void {
       vi.spyOn(console, 'log').mockImplementation(() => undefined);
       vi.spyOn(console, 'error').mockImplementation(() => undefined);
-      mocks.ensureAuth.mockResolvedValue({ cookies: 'dbcl2=x', ck: 'ck' });
+      mocks.ensureAuth.mockResolvedValue({ accountName: 'Test', accountId: '123', cookies: 'dbcl2=x', ck: 'ck' });
+      mocks.ask.mockReset().mockRejectedValue(new Error('Unexpected prompt'));
+      mocks.getSubjectRecord.mockImplementation(async (kind: string, id: string) => ({ ...record(id, 'none'), kind }));
       mocks.getSubjectTitle.mockResolvedValue('某个条目');
       mocks.editSubjectRecord.mockImplementation(async (_kind: string, id: string) => (
         { before: record(id, 'none'), after: record(id, 'collect'), changed: true, dryRun: true }
@@ -138,77 +141,101 @@ describe('mark commands', () => {
       mocks.canPrompt.mockReturnValue(true);
       mocks.ask.mockResolvedValue('n');
       await run(['mark', '沙丘', '--wish']);
-      expect(mocks.ask).toHaveBeenCalledWith(expect.stringContaining('《沙丘》(3001114)'));
+      expect(process.exitCode).toBe(1);
+      expect(mocks.ask).not.toHaveBeenCalled();
+      expect(mocks.editSubjectRecord).not.toHaveBeenCalled();
+
+      process.exitCode = undefined;
+      await run(['mark', '沙丘', '--wish'], false);
+      expect(mocks.getSubjectRecord).toHaveBeenCalledOnce();
+      expect(mocks.ask).toHaveBeenCalledOnce();
       expect(mocks.editSubjectRecord).not.toHaveBeenCalled();
       expect(process.exitCode).toBeUndefined();
     });
 
-    it('returns AMBIGUOUS with every edition instead of writing the first hit', async () => {
+    const editions = [
+      { id: '2567698', title: '三体', meta: '2008' },
+      { id: '6414884', title: '三体', meta: '2016' }
+    ];
+
+    it('returns AMBIGUOUS in JSON mode even in a terminal instead of picking a default edition', async () => {
       setUp();
-      mocks.searchBooks.mockResolvedValue([
-        {
-          id: '2567698',
-          title: '三体',
-          rating: '8.8',
-          rating_count: 500000,
-          meta: '刘慈欣 / 重庆出版社 / 2008',
-          url: 'https://book.douban.com/subject/2567698/'
-        },
-        {
-          id: '6414884',
-          title: '三体',
-          rating: '9.1',
-          rating_count: 1000,
-          meta: '刘慈欣 / 重庆出版社 / 2016',
-          url: 'https://book.douban.com/subject/6414884/'
-        }
-      ]);
-      mocks.canPrompt.mockReturnValue(false);
+      mocks.searchBooks.mockResolvedValue(editions);
+      mocks.canPrompt.mockReturnValue(true);
+      mocks.ask.mockResolvedValue('');
 
       await run(['book', 'mark', '三体', '--read']);
 
       expect(process.exitCode).toBe(1);
       const payload = JSON.parse(String(vi.mocked(console.error).mock.calls[0]?.[0]));
-      expect(payload.error).toMatchObject({
-        code: 'AMBIGUOUS',
-        message: expect.stringContaining('有 2 个版本')
-      });
+      expect(payload.error.code).toBe('AMBIGUOUS');
       expect(payload.error.matches.map((match: { id: string }) => match.id)).toEqual(['2567698', '6414884']);
       expect(mocks.ask).not.toHaveBeenCalled();
       expect(mocks.editSubjectRecord).not.toHaveBeenCalled();
     });
 
-    it('writes the picked book edition without a second confirmation', async () => {
+    it('requires an explicit edition and then a separate review before submission', async () => {
       setUp();
-      mocks.searchBooks.mockResolvedValue([
-        {
-          id: '2567698',
-          title: '三体',
-          rating: '8.8',
-          rating_count: 500000,
-          meta: '刘慈欣 / 重庆出版社 / 2008',
-          url: 'https://book.douban.com/subject/2567698/'
-        },
-        {
-          id: '6414884',
-          title: '三体',
-          rating: '9.1',
-          rating_count: 1000,
-          meta: '刘慈欣 / 重庆出版社 / 2016',
-          url: 'https://book.douban.com/subject/6414884/'
-        }
-      ]);
+      mocks.searchBooks.mockResolvedValue(editions);
       mocks.canPrompt.mockReturnValue(true);
-      mocks.ask.mockResolvedValue('2');
-      mocks.editSubjectRecord.mockImplementation(async (_kind: string, id: string) => (
-        { before: record(id, 'none'), after: record(id, 'collect'), changed: true, dryRun: false }
-      ));
+      mocks.ask.mockResolvedValueOnce('').mockResolvedValueOnce('2').mockResolvedValueOnce('');
 
       await run(['book', 'mark', '三体', '--read'], false);
 
-      expect(mocks.ask).toHaveBeenCalledTimes(1);
-      expect(mocks.ask).toHaveBeenCalledWith('编号，回车用 1，q 取消：');
+      expect(mocks.ask).toHaveBeenCalledTimes(3);
       expect(mocks.editSubjectRecord.mock.calls.map(([, id]) => id)).toEqual(['6414884']);
+    });
+
+    it('edits a mixed batch locally, skips an item and sends only the approved private draft', async () => {
+      setUp();
+      mocks.canPrompt.mockReturnValue(true);
+      const file = batchFile(JSON.stringify([
+        { id: '100', status: 'watched', score: 3 },
+        { id: '200', status: 'watching', score: 2, comment: '追剧中' }
+      ]));
+      for (const answer of ['-1', '2', '2', '4', '', '']) mocks.ask.mockResolvedValueOnce(answer);
+      await run(['edit', '--file', file, '--delay', '0'], false);
+      expect(mocks.getSubjectRecord).toHaveBeenCalledTimes(2);
+      expect(mocks.editSubjectRecord).toHaveBeenCalledOnce();
+      expect(mocks.editSubjectRecord).toHaveBeenCalledWith('movie', '200', {
+        status: 'do', rating: 4, comment: '追剧中', private: true
+      }, 'dbcl2=x', expect.objectContaining({ expectedBefore: record('200', 'none') }));
+    });
+
+    it('stops a confirmed batch on a read-back failure without retrying or touching later entries', async () => {
+      setUp();
+      mocks.canPrompt.mockReturnValue(true);
+      mocks.ask.mockResolvedValueOnce('');
+      mocks.editSubjectRecord.mockRejectedValueOnce(new Error('read-back mismatch'));
+      const file = batchFile('[{"id":"100","status":"watched"},{"id":"200","status":"wish"}]');
+      await run(['edit', '--file', file, '--delay', '0'], false);
+      expect(process.exitCode).toBe(1);
+      expect(mocks.editSubjectRecord.mock.calls.map(([, id]) => id)).toEqual(['100']);
+      expect(vi.mocked(console.error).mock.calls.flat().join(' ')).toContain('200');
+    });
+
+    it('does not commit a public edit or removal on Enter', async () => {
+      setUp();
+      mocks.canPrompt.mockReturnValue(true);
+      mocks.getSubjectRecord.mockResolvedValue(record('100', 'collect'));
+      for (const answer of ['', 'q', '', 'q']) mocks.ask.mockResolvedValueOnce(answer);
+      await run(['rate', '100', '--score', '3'], false);
+      await run(['unmark', '100'], false);
+      expect(mocks.ask).toHaveBeenCalledTimes(4);
+      expect(mocks.editSubjectRecord).not.toHaveBeenCalled();
+      expect(mocks.removeSubjectRecord).not.toHaveBeenCalled();
+    });
+
+    it('refuses redirected interactive edits and rejects conflicting visibility before loading any record', async () => {
+      setUp();
+      const file = batchFile('[{"id":"123","status":"watched","private":false}]');
+      mocks.canPrompt.mockReturnValue(false);
+      await run(['edit', '--file', file], false);
+      expect(process.exitCode).toBe(1);
+      process.exitCode = undefined;
+      await run(['edit', '--file', file, '--private', '--dry-run']);
+      expect(process.exitCode).toBe(1);
+      expect(mocks.ensureAuth).not.toHaveBeenCalled();
     });
 
     it('rejects titles in batch files before any request', async () => {
@@ -232,6 +259,15 @@ describe('mark commands', () => {
       mocks.editSubjectRecord.mockClear();
       await run(['rate', '1292052', '--score', '5', '--dry-run']);
       expect(mocks.editSubjectRecord.mock.calls[0]?.[2]).toEqual({ status: 'collect', rating: 5 });
+    });
+
+    it('previews a private in-progress rating and comment together without marking the work finished', async () => {
+      setUp();
+      await run(['rate', '123', '还在追', '--score', '3', '--watching', '--private', '--dry-run']);
+      expect(mocks.editSubjectRecord).toHaveBeenCalledOnce();
+      expect(mocks.editSubjectRecord).toHaveBeenCalledWith('movie', '123', {
+        status: 'do', rating: 3, comment: '还在追', private: true
+      }, 'dbcl2=x', expect.objectContaining({ dryRun: true }));
     });
 
     it('reads an optional comment from a rate batch file', async () => {
