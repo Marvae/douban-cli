@@ -1,5 +1,6 @@
 // Reading Douban cookies from local browsers' cookie stores.
 import { existsSync } from 'node:fs';
+import type { BrowserName as CookieBackendName, GetCookiesOptions, GetCookiesResult } from '@steipete/sweet-cookie';
 import os from 'node:os';
 import path from 'node:path';
 import { debug } from '../utils/debug.js';
@@ -13,7 +14,6 @@ import {
 
 const DEFAULT_COOKIE_TIMEOUT_MS = 60_000;
 const MAX_COOKIE_TIMEOUT_MS = 300_000;
-type CookieBackendName = 'chrome' | 'edge' | 'firefox' | 'safari';
 export type BrowserName = CookieBackendName | 'dia';
 export interface BrowserCookieTarget {
   backend: CookieBackendName;
@@ -25,33 +25,9 @@ export interface LoginOptions {
   cookieTimeoutMs?: number;
   open?: boolean;
 }
-interface SweetCookieResult {
-  cookies: Array<{
-    name: string;
-    value: string;
-    source?: { browser?: CookieBackendName; profile?: string; storeId?: string };
-  }>;
-  warnings: string[];
-}
-interface SweetCookieOptions {
-  url: string;
-  names: string[];
-  browsers: CookieBackendName[];
-  mode: 'first';
-  timeoutMs: number;
-  chromiumBrowser?: BrowserCookieTarget['chromiumBrowser'];
-  chromeProfile?: string;
-  edgeProfile?: string;
-  firefoxProfile?: string;
-}
-export type BrowserCookieReader = (options: SweetCookieOptions) => Promise<SweetCookieResult>;
-interface BrowserCookieBucket {
-  source: string;
-  profile?: string;
-  storeId?: string;
-  dbcl2?: string;
-  ck?: string;
-}
+export type BrowserCookieReader = (options: GetCookiesOptions) => Promise<GetCookiesResult>;
+type BrowserCookieBucket = Pick<AuthSession, 'source' | 'ck'> & { dbcl2?: string };
+
 export function asBrowserName(value: unknown): BrowserName | undefined {
   return value === 'dia' ? value : asCookieBackendName(value);
 }
@@ -60,13 +36,13 @@ function asCookieBackendName(value: unknown): CookieBackendName | undefined {
     ? value
     : undefined;
 }
-function parseSweetCookieResult(value: unknown): SweetCookieResult {
+function parseSweetCookieResult(value: unknown): GetCookiesResult {
   const result = asObject(value);
   if (!result || !Array.isArray(result.cookies) || !Array.isArray(result.warnings)) {
     throw new Error('sweet-cookie 返回了无效结果');
   }
 
-  const cookies: SweetCookieResult['cookies'] = result.cookies.map((value) => {
+  const cookies = result.cookies.map((value) => {
     const cookie = asObject(value);
     if (!cookie || typeof cookie.name !== 'string' || typeof cookie.value !== 'string') {
       throw new Error('sweet-cookie 返回了无效 Cookie');
@@ -84,13 +60,11 @@ function parseSweetCookieResult(value: unknown): SweetCookieResult {
     return { name: cookie.name, value: cookie.value, source };
   });
 
-  const warnings = result.warnings.map((warning) => {
-    if (typeof warning !== 'string') throw new Error('sweet-cookie 返回了无效警告');
-    return warning;
-  });
-  return { cookies, warnings };
+  if (!result.warnings.every(warning => typeof warning === 'string')) throw new Error('sweet-cookie 返回了无效警告');
+  return { cookies, warnings: result.warnings };
 }
-function sanitizeCookieWarning(warning: string, cookies: SweetCookieResult['cookies']): string {
+
+function sanitizeCookieWarning(warning: string, cookies: GetCookiesResult['cookies']): string {
   let sanitized = stripControlCharacters(warning);
   const secrets = new Set<string>();
 
@@ -161,7 +135,7 @@ export function validateLoginOptions(options: LoginOptions): void {
     throw new Error('Cookie 读取超时必须是 1-300 秒');
   }
 }
-function profileOptions(browser: BrowserName, profile?: string): Partial<SweetCookieOptions> {
+function profileOptions(browser: BrowserName, profile?: string): Partial<GetCookiesOptions> {
   const selected = profile?.trim();
   if (!selected) return {};
   if (browser === 'chrome' || browser === 'dia') return { chromeProfile: selected };
@@ -170,14 +144,13 @@ function profileOptions(browser: BrowserName, profile?: string): Partial<SweetCo
   return {};
 }
 function sessionsFromCookies(
-  result: SweetCookieResult,
+  result: GetCookiesResult,
   fallbackBrowser: BrowserName,
   fallbackProfile?: string
 ): AuthSession[] {
   const grouped = new Map<string, BrowserCookieBucket>();
 
   for (const cookie of result.cookies) {
-    if (!cookie?.name || typeof cookie.value !== 'string') continue;
     if (cookie.name !== 'dbcl2' && cookie.name !== 'ck') continue;
 
     const browser = cookie.source?.browser === 'chrome' && fallbackBrowser === 'dia'
@@ -185,19 +158,8 @@ function sessionsFromCookies(
     const profile = cookie.source?.profile?.trim() || fallbackProfile?.trim() || undefined;
     const storeId = cookie.source?.storeId?.trim() || undefined;
     const key = `${browser}:${profile || ''}:${storeId || ''}`;
-    const bucket = grouped.get(key) || {
-      source: sourceLabel(browser, profile),
-      profile,
-      storeId
-    };
-
-    if (cookie.name === 'dbcl2' && !bucket.dbcl2) {
-      bucket.dbcl2 = normalizeAuthCookieValue(cookie.value, true) ?? undefined;
-    }
-    if (cookie.name === 'ck' && !bucket.ck) {
-      bucket.ck = normalizeAuthCookieValue(cookie.value) ?? undefined;
-    }
-
+    const bucket: BrowserCookieBucket = grouped.get(key) ?? { source: sourceLabel(browser, profile) };
+    bucket[cookie.name] ??= normalizeAuthCookieValue(cookie.value, cookie.name === 'dbcl2') ?? undefined;
     grouped.set(key, bucket);
   }
 
@@ -211,7 +173,7 @@ async function loadBrowserCookieReader(): Promise<BrowserCookieReader> {
     if (typeof mod.getCookies !== 'function') {
       throw new Error('sweet-cookie 未导出 getCookies 函数');
     }
-    return mod.getCookies as BrowserCookieReader;
+    return mod.getCookies;
   } catch (error) {
     throw new Error(`加载浏览器 Cookie 组件失败: ${error instanceof Error ? error.message : String(error)}`, {
       cause: error
@@ -230,14 +192,8 @@ export async function extractFromBrowsers(
 ): Promise<BrowserCookieScan> {
   validateLoginOptions(options);
 
-  const browsers: BrowserName[] = options.browser
-    ? [options.browser]
-    : [
-        'chrome',
-        'edge',
-        'firefox',
-        ...(process.platform === 'darwin' ? ['safari' as const] : [])
-      ];
+  const browsers: BrowserName[] = options.browser ? [options.browser] : ['chrome', 'edge', 'firefox'];
+  if (!options.browser && process.platform === 'darwin') browsers.push('safari');
   const targets = browsers.map((browser) => ({
     browser,
     ...resolveBrowserCookieTarget(browser, process.platform)

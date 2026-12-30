@@ -73,40 +73,14 @@ export function resolveLoginLaunchCommand(
     };
   }
 
-  if (platform === 'linux') {
-    const commands: Partial<Record<BrowserName, string>> = {
-      chrome: 'google-chrome',
-      edge: 'microsoft-edge',
-      firefox: 'firefox'
-    };
-    const command = browser ? commands[browser] : undefined;
-    if (browser && !command) {
-      throw new Error(`当前平台暂不支持自动打开 ${normalizeBrowserSource(browser)}`);
-    }
-    return command
-      ? { command, args: [DOUBAN_LOGIN_URL] }
-      : { command: 'xdg-open', args: [DOUBAN_LOGIN_URL] };
-  }
-
-  if (platform === 'win32') {
-    const commands: Partial<Record<BrowserName, string>> = {
-      chrome: 'chrome',
-      edge: 'msedge',
-      firefox: 'firefox'
-    };
-    const command = browser ? commands[browser] : undefined;
-    if (browser && !command) {
-      throw new Error(`当前平台暂不支持自动打开 ${normalizeBrowserSource(browser)}`);
-    }
-    return {
-      command: 'cmd',
-      args: command
-        ? ['/c', 'start', '', command, DOUBAN_LOGIN_URL]
-        : ['/c', 'start', '', DOUBAN_LOGIN_URL]
-    };
-  }
-
-  throw new Error('当前平台暂不支持自动打开浏览器登录流程');
+  if (platform !== 'linux' && platform !== 'win32') throw new Error('当前平台暂不支持自动打开浏览器登录流程');
+  const commands: Partial<Record<BrowserName, string>> = platform === 'linux'
+    ? { chrome: 'google-chrome', edge: 'microsoft-edge', firefox: 'firefox' }
+    : { chrome: 'chrome', edge: 'msedge', firefox: 'firefox' };
+  const command = browser ? commands[browser] : undefined;
+  if (browser && !command) throw new Error(`当前平台暂不支持自动打开 ${normalizeBrowserSource(browser)}`);
+  if (platform === 'linux') return { command: command ?? 'xdg-open', args: [DOUBAN_LOGIN_URL] };
+  return { command: 'cmd', args: ['/c', 'start', '', ...(command ? [command] : []), DOUBAN_LOGIN_URL] };
 }
 export function openLoginPage(options: LoginOptions): void {
   const { command, args } = resolveLoginLaunchCommand(process.platform, options.browser);

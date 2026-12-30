@@ -1,12 +1,6 @@
 // Verifying and using the saved session.
 import { getCurrentUserProfile } from '../api/account.js';
-import {
-  AUTH_CACHE_MAX_AGE_MS,
-  readAuthCache,
-  saveAuthCache,
-  clearAuthCache,
-  expiredCacheDiscarded
-} from './cache.js';
+import { AUTH_CACHE_MAX_AGE_MS, readAuthCache, saveAuthCache, clearAuthCache, expiredCacheDiscarded } from './cache.js';
 import { type AuthSession, type VerifiedAuthSession, stripControlCharacters } from './cookies.js';
 
 const DAY_MS = 86_400_000;
@@ -21,15 +15,10 @@ async function verifyAuthSession(session: AuthSession): Promise<VerifiedAuthSess
   const profile = await getCurrentUserProfile(session.cookies);
   const accountId = stripControlCharacters(profile.id);
   const accountName = stripControlCharacters(profile.name);
-  if (!accountId || !accountName) {
-    throw new Error('豆瓣账号信息无效');
-  }
-  return {
-    ...session,
-    accountId,
-    accountName
-  };
+  if (!accountId || !accountName) throw new Error('豆瓣账号信息无效');
+  return { ...session, accountId, accountName };
 }
+
 export async function selectVerifiedSession(candidates: AuthSession[]): Promise<VerifiedAuthSession> {
   const verified: VerifiedAuthSession[] = [];
   const failures: Array<{ source: string; error: unknown }> = [];
@@ -52,42 +41,28 @@ export async function selectVerifiedSession(candidates: AuthSession[]): Promise<
     });
   }
 
-  if (candidates.length > 1 && failures.length > 0) {
+  if (failures.length > 0) {
     throw new Error(`部分浏览器登录态无法验证（${failures.map(({ source }) => source).join(', ')}），请使用 --browser 并按需配合 --profile 明确选择`, {
       cause: failures[0]?.error instanceof Error ? failures[0].error : undefined
     });
   }
 
-  const accounts = new Map<string, VerifiedAuthSession[]>();
-  for (const session of verified) {
-    const accountId = session.accountId;
-    const bucket = accounts.get(accountId) || [];
-    bucket.push(session);
-    accounts.set(accountId, bucket);
-  }
-
-  if (accounts.size > 1) {
-    const choices = verified
-      .map((session) => `${session.source}: ${session.accountId}`)
-      .join(', ');
+  if (verified.some(session => session.accountId !== verified[0].accountId)) {
+    const choices = verified.map(session => `${session.source}: ${session.accountId}`).join(', ');
     throw new Error(`检测到多个豆瓣账号（${choices}），请使用 --browser 并按需配合 --profile 明确选择`);
   }
 
   return verified[0];
 }
+
 export async function detectAuthSession(): Promise<AuthSession | null> {
   return readAuthCache();
 }
-/**
- * Cookie header of the local login session, or `undefined` when no session is cached.
- *
- * Never throws or scans browsers. Commands can reuse a cached session for collections
- * that reject anonymous access or expose fewer entries while signed out.
- */
+
+/** Optional reads never trigger browser access or fail on an unreadable cache. */
 export async function getOptionalSessionCookies(): Promise<string | undefined> {
   try {
-    const session = readAuthCache();
-    return session?.cookies.trim() || undefined;
+    return readAuthCache()?.cookies.trim() || undefined;
   } catch {
     return undefined;
   }

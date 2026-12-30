@@ -1,13 +1,12 @@
-// Cookie values and the session objects built from them.
-
-
 /** Upper bounds for pasted or file-provided cookie input. */
 export const MAX_COOKIE_STDIN_BYTES = 16 * 1024;
 export const MAX_COOKIE_FILE_BYTES = 128 * 1024;
 
-export interface AuthSession {
+export interface ParsedAuthCookies {
   dbcl2: string;
   ck?: string;
+}
+export interface AuthSession extends ParsedAuthCookies {
   cookies: string;
   source: string;
   accountId?: string;
@@ -18,10 +17,7 @@ export interface VerifiedAuthSession extends AuthSession {
   accountId: string;
   accountName: string;
 }
-export interface ParsedAuthCookies {
-  dbcl2: string;
-  ck?: string;
-}
+
 export function asObject(value: unknown): Record<string, unknown> | null {
   return value && typeof value === 'object' && !Array.isArray(value)
     ? (value as Record<string, unknown>)
@@ -34,21 +30,15 @@ export function normalizeAuthCookieValue(value: string, stripQuotes = false): st
   const endsWithQuote = trimmed.endsWith('"');
   if (stripQuotes && startsWithQuote !== endsWithQuote) return null;
 
-  const normalized = stripQuotes && startsWithQuote
-    ? trimmed.slice(1, -1).trim()
-    : trimmed;
-  const hasInvalidCharacters = [...normalized].some((character) => {
-    const code = character.charCodeAt(0);
-    return code <= 0x1f || code === 0x7f || character === ';';
-  });
-  return normalized && !hasInvalidCharacters ? normalized : null;
+  const normalized = stripQuotes && startsWithQuote ? trimmed.slice(1, -1).trim() : trimmed;
+  return normalized && !normalized.includes(';') && ![...normalized].some(isControl) ? normalized : null;
 }
-function hasControlCharacters(value: string): boolean {
-  return [...value].some((character) => {
-    const code = character.charCodeAt(0);
-    return code <= 0x1f || code === 0x7f;
-  });
+
+function isControl(character: string): boolean {
+  const code = character.charCodeAt(0);
+  return code <= 0x1f || code === 0x7f;
 }
+
 function addParsedCookie(
   parsed: Partial<ParsedAuthCookies>,
   name: keyof ParsedAuthCookies,
@@ -63,12 +53,8 @@ function addParsedCookie(
 /** Parse a Cookie request header and retain only the authentication cookies. */
 export function parseCookieHeader(header: string): ParsedAuthCookies | null {
   if (!header || Buffer.byteLength(header, 'utf8') > MAX_COOKIE_STDIN_BYTES) return null;
-  const withoutTrailingNewline = header.endsWith('\r\n')
-    ? header.slice(0, -2)
-    : header.endsWith('\n')
-      ? header.slice(0, -1)
-      : header;
-  if (hasControlCharacters(withoutTrailingNewline)) return null;
+  const withoutTrailingNewline = header.replace(/\r?\n$/, '');
+  if ([...withoutTrailingNewline].some(isControl)) return null;
 
   const cleaned = withoutTrailingNewline.trim().replace(/^cookie\s*:\s*/i, '');
   if (!cleaned) return null;
@@ -90,17 +76,10 @@ export function parseCookieHeader(header: string): ParsedAuthCookies | null {
     : null;
 }
 function isSupportedDoubanCookieScope(value: string, includeSubdomainsValue: string): boolean {
-  const rawDomain = value.trim().toLowerCase();
-  const domain = rawDomain.startsWith('.') ? rawDomain.slice(1) : rawDomain;
-  const validLabels = domain.length <= 253 && domain.split('.').every((label) => (
-    /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(label)
-  ));
-  if (!validLabels) return false;
-
-  const includeSubdomains = includeSubdomainsValue.trim().toUpperCase();
-  if (includeSubdomains !== 'TRUE' && includeSubdomains !== 'FALSE') return false;
-  if (domain === 'www.douban.com') return true;
-  return domain === 'douban.com' && includeSubdomains === 'TRUE';
+  const domain = value.trim().toLowerCase().replace(/^\./, '');
+  const flag = includeSubdomainsValue.trim().toUpperCase();
+  if (domain === 'www.douban.com') return flag === 'TRUE' || flag === 'FALSE';
+  return domain === 'douban.com' && flag === 'TRUE';
 }
 function isCurrentNetscapeCookie(expires: string): boolean {
   if (!/^\d+$/.test(expires)) return false;
@@ -125,12 +104,11 @@ export function parseNetscapeCookies(contents: string): ParsedAuthCookies | null
     if (fields.length !== 7) continue;
 
     const [domain, includeSubdomains, cookiePath, , expires, rawName, rawValue] = fields;
-    const name = rawName?.trim();
+    const name = rawName.trim();
     if (name !== 'dbcl2' && name !== 'ck') continue;
-    if (!domain || !includeSubdomains || !isSupportedDoubanCookieScope(domain, includeSubdomains)) continue;
-    if (cookiePath?.trim() !== '/') continue;
-    if (!expires || !isCurrentNetscapeCookie(expires.trim())) continue;
-    if (rawValue === undefined || !addParsedCookie(parsed, name, rawValue)) return null;
+    if (!isSupportedDoubanCookieScope(domain, includeSubdomains) || cookiePath.trim() !== '/') continue;
+    if (!isCurrentNetscapeCookie(expires.trim())) continue;
+    if (!addParsedCookie(parsed, name, rawValue)) return null;
   }
 
   return parsed.dbcl2
@@ -142,9 +120,7 @@ export function normalizeDisplayText(value: unknown): string | undefined {
   return stripControlCharacters(value) || undefined;
 }
 export function buildCookieHeader(dbcl2: string, ck?: string): string {
-  const parts = [`dbcl2=${dbcl2}`];
-  if (ck) parts.push(`ck=${ck}`);
-  return parts.join('; ');
+  return ck ? `dbcl2=${dbcl2}; ck=${ck}` : `dbcl2=${dbcl2}`;
 }
 export function createSession(dbcl2: string, ck: string | undefined, source: string): AuthSession {
   return {
@@ -160,11 +136,5 @@ export function reportRecoverableError(context: string, error: unknown): void {
   console.error(`[auth] ${context}: ${message}`);
 }
 export function stripControlCharacters(value: string): string {
-  return [...value]
-    .map((character) => {
-      const code = character.charCodeAt(0);
-      return code <= 0x1f || code === 0x7f ? ' ' : character;
-    })
-    .join('')
-    .trim();
+  return [...value].map(character => isControl(character) ? ' ' : character).join('').trim();
 }

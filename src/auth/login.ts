@@ -20,7 +20,7 @@ import { detectDefaultBrowser, openLoginPage } from './browser-open.js';
 import { saveAuthCache } from './cache.js';
 import {
   type VerifiedAuthSession,
-  type ParsedAuthCookies,
+  type AuthSession,
   MAX_COOKIE_FILE_BYTES,
   MAX_COOKIE_STDIN_BYTES,
   parseCookieHeader,
@@ -68,63 +68,46 @@ function readCookieFile(filePath: string): Buffer {
   if (!selectedPath) throw new CliArgumentError('Cookie 文件路径不能为空');
 
   const resolvedPath = path.resolve(selectedPath);
-  let stat;
   try {
-    stat = lstatSync(resolvedPath);
-  } catch (error) {
-    throw new CliArgumentError('无法读取 Cookie 文件', { cause: error });
-  }
-
-  if (stat.isSymbolicLink() || !stat.isFile()) {
-    throw new CliArgumentError('Cookie 文件必须是普通文件，不能是符号链接');
-  }
-  if (stat.size === 0) throw new CliArgumentError('Cookie 文件为空');
-  if (stat.size > MAX_COOKIE_FILE_BYTES) {
-    throw new CliArgumentError(`Cookie 文件不能超过 ${MAX_COOKIE_FILE_BYTES / 1024} KiB`);
-  }
-
-  try {
+    const stat = lstatSync(resolvedPath);
+    if (!stat.isFile()) throw new CliArgumentError('Cookie 文件必须是普通文件，不能是符号链接');
+    if (!stat.size) throw new CliArgumentError('Cookie 文件为空');
+    if (stat.size > MAX_COOKIE_FILE_BYTES) throw new CliArgumentError(`Cookie 文件不能超过 ${MAX_COOKIE_FILE_BYTES / 1024} KiB`);
     return readFileSync(resolvedPath);
   } catch (error) {
+    if (error instanceof CliArgumentError) throw error;
     throw new CliArgumentError('无法读取 Cookie 文件', { cause: error });
   }
 }
-async function verifyAndSaveManualCookies(
-  parsed: ParsedAuthCookies,
-  source: 'Manual stdin' | 'Manual file'
-): Promise<VerifiedAuthSession> {
-  const selected = await selectVerifiedSession([
-    createSession(parsed.dbcl2, parsed.ck, source)
-  ]);
+
+async function verifyAndSave(sessions: AuthSession[]) {
+  const selected = await selectVerifiedSession(sessions);
   saveAuthCache(selected);
   return selected;
 }
-export async function loginFromCookieStdin(
-  stream: CookieInputStream = input as CookieInputStream
-): Promise<VerifiedAuthSession> {
-  const contents = await readCookieStdin(stream);
+
+function importCookies(contents: Buffer, source: 'Manual stdin' | 'Manual file') {
   try {
-    const parsed = parseCookieHeader(decodeCookieInput(contents));
-    if (!parsed) {
-      throw new CliArgumentError('Cookie 标准输入无效或缺少 dbcl2；请传入单行 Cookie 请求头');
-    }
-    return await verifyAndSaveManualCookies(parsed, 'Manual stdin');
+    const text = decodeCookieInput(contents);
+    const stdin = source === 'Manual stdin';
+    const parsed = stdin ? parseCookieHeader(text) : parseNetscapeCookies(text);
+    if (!parsed) throw new CliArgumentError(stdin
+      ? 'Cookie 标准输入无效或缺少 dbcl2；请传入单行 Cookie 请求头'
+      : 'Cookie 文件无效或缺少有效的豆瓣 dbcl2；仅支持 Netscape cookies.txt');
+    return verifyAndSave([createSession(parsed.dbcl2, parsed.ck, source)]);
   } finally {
     contents.fill(0);
   }
 }
-export async function loginFromCookieFile(filePath: string): Promise<VerifiedAuthSession> {
-  const contents = readCookieFile(filePath);
-  try {
-    const parsed = parseNetscapeCookies(decodeCookieInput(contents));
-    if (!parsed) {
-      throw new CliArgumentError('Cookie 文件无效或缺少有效的豆瓣 dbcl2；仅支持 Netscape cookies.txt');
-    }
-    return await verifyAndSaveManualCookies(parsed, 'Manual file');
-  } finally {
-    contents.fill(0);
-  }
+
+export async function loginFromCookieStdin(stream: CookieInputStream = input) {
+  return importCookies(await readCookieStdin(stream), 'Manual stdin');
 }
+
+export async function loginFromCookieFile(filePath: string) {
+  return importCookies(readCookieFile(filePath), 'Manual file');
+}
+
 export function assertInteractiveLogin(isTTY: boolean | undefined): void {
   if (isTTY !== true) {
     throw new Error('douban login 需要交互式终端；请在终端中直接运行，不要通过管道、CI 或后台输入启动');
@@ -164,10 +147,9 @@ export async function loginFromBrowserCookies(
     const source = options.browser ? sourceLabel(options.browser, options.profile) : '浏览器';
     throw new Error(`未找到可验证的豆瓣登录态：未从 ${source} 读到登录信息。若网页已登录，无需重复登录或授权`);
   }
-  const selected = await selectVerifiedSession(sessions);
-  saveAuthCache(selected);
-  return selected;
+  return verifyAndSave(sessions);
 }
+
 /** Only wait when the browser can report a pending save without Keychain access. */
 async function waitForSave(target: BrowserTarget): Promise<boolean> {
   const source = sourceLabel(target.browser, target.profile);
