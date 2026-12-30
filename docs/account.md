@@ -27,7 +27,7 @@ douban book export --wish -o wishlist.csv
 douban stats --year 2026          # 观影统计，读书用 book stats
 ```
 
-默认导出三种状态，每种最多 1000 条，`-n` 可调至 3000。文件可能含私密短评，分享前先检查。
+默认导出三种状态，每种最多 1000 条，`-n` 可调至 3000。文件可能含私密短评，分享前先检查。`stats` 按时间从新到旧读取，翻到目标年份之前就停止；若提前达到上限会提示统计可能不全。
 
 **只有退出码 `0` 才表示目标文件已更新。** 读取中断或条数被截断时，退出码为 `2`，结果另存为 `movies.partial.json` 等文件，原文件不动。退出码 `1` 表示失败。JSON 文件中可查 `metadata.partial` 和 `metadata.warnings`。
 

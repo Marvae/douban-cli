@@ -6,7 +6,6 @@ import {
   type UserCollectionItem
 } from '../api/collection.js';
 import type { SubjectKind } from '../api/subject.js';
-import { getOptionalSessionCookies } from '../auth/index.js';
 import { secureAtomicWriteFile } from '../storage/secure-file.js';
 import { formatStars, STATUS_LABELS } from '../ui/output.js';
 import { withSpinner } from '../ui/spinner.js';
@@ -14,7 +13,7 @@ import { csvRow } from '../utils/csv.js';
 import { CliArgumentError, printWarnings, withErrorHandler } from '../utils/error.js';
 import { parsePositiveInt, parsePositiveIntAtMost } from '../utils/parsing.js';
 import { parseDelaySeconds, sleep } from '../utils/timing.js';
-import { pickStatuses, resolveCurrentUser } from './collection.js';
+import { pickStatuses, resolveCollectionTarget } from './collection.js';
 
 type ExportFormat = 'json' | 'csv' | 'markdown';
 
@@ -39,13 +38,14 @@ const NOUNS = { movie: { list: '片单', unit: '部', stats: '观影' }, book: {
 async function readCollection(options: {
   kind: SubjectKind;
   userId: string;
+  cookies?: string;
+  stopBefore?: string;
   statuses: CollectionStatus[];
   limit: number;
   delayMs: number;
   spinner: boolean;
 }): Promise<CollectionSection[]> {
-  const { kind, userId, limit, delayMs } = options;
-  const cookies = await getOptionalSessionCookies();
+  const { kind, userId, limit, delayMs, cookies, stopBefore } = options;
   const sections: CollectionSection[] = [];
   for (const status of options.statuses) {
     const label = STATUS_LABELS[kind][status];
@@ -55,7 +55,8 @@ async function readCollection(options: {
       const page = await withSpinner(
         () => `正在读取${label}... 已读取 ${fetched} 条`,
         () => getUserCollectionPageWithSession({
-          kind, userId, status, start: 0, count: limit, pageDelayMs: delayMs, onProgress: (count) => { fetched = count; }
+          kind, userId, status, start: 0, count: limit, pageDelayMs: delayMs, stopBefore,
+          onProgress: (count) => { fetched = count; }
         }, cookies),
         options.spinner
       );
@@ -66,6 +67,7 @@ async function readCollection(options: {
         partial: page.partial,
         warnings: page.warnings.map((warning) => `${label}：${warning}`)
       });
+      if (page.interrupted) break;
     } catch (error) {
       if (sections.length === 0) throw error;
       const reason = error instanceof Error ? error.message : String(error);
@@ -97,14 +99,14 @@ function escapeMarkdown(value: string): string {
     .trim();
 }
 
-export function serializeCollection(
+function serializeCollection(
   format: ExportFormat,
   kind: SubjectKind,
   userId: string,
   sections: CollectionSection[]
 ): string {
-  const entries = sections.flatMap((section) => section.items.map((item) => ({ ...item, status: section.status })));
   if (format === 'json') {
+    const entries = sections.flatMap(({ status, items }) => items.map(item => ({ ...item, status })));
     return `${JSON.stringify({
       metadata: {
         kind,
@@ -118,8 +120,11 @@ export function serializeCollection(
     }, null, 2)}\n`;
   }
   if (format === 'csv') {
-    const rows = entries.map((item) => [item.id, item.title, item.status, item.rating || '', item.date, item.comment, item.url]);
-    return `${[['id', 'title', 'status', 'rating', 'date', 'comment', 'url'], ...rows].map(csvRow).join('\n')}\n`;
+    const rows = [csvRow(['id', 'title', 'status', 'rating', 'date', 'comment', 'url'])];
+    for (const { status, items } of sections) {
+      for (const item of items) rows.push(csvRow([item.id, item.title, status, item.rating || '', item.date, item.comment, item.url]));
+    }
+    return `${rows.join('\n')}\n`;
   }
   const lines = [`# 豆瓣${NOUNS[kind].list}`, '', `用户 ${userId}，导出于 ${new Date().toISOString().slice(0, 10)}`];
   for (const section of sections) {
@@ -144,9 +149,8 @@ async function runExport(
   if (!rawOutput) throw new CliArgumentError('输出文件路径不能为空');
   const outputPath = path.resolve(rawOutput);
   const format = resolveFormat(opts.format, outputPath);
-  const userId = userIdArg?.trim() || await resolveCurrentUser(true);
-
-  const sections = await readCollection({ kind, userId, statuses, limit, delayMs, spinner: true });
+  const { userId, cookies } = await resolveCollectionTarget(userIdArg, true);
+  const sections = await readCollection({ kind, userId, cookies, statuses, limit, delayMs, spinner: true });
   for (const section of sections) {
     if (section.more) {
       section.partial = true;
@@ -184,18 +188,18 @@ async function runStats(kind: SubjectKind, opts: { year?: string; limit?: string
   if (year < 1900 || year > 3000) throw new CliArgumentError('年份格式不正确');
   const limit = parsePositiveIntAtMost(opts.limit, '--limit', DEFAULT_LIMIT, MAX_LIMIT);
   const delayMs = Math.round(parseDelaySeconds(opts.delay, 1) * 1000);
-  const userId = await resolveCurrentUser(!opts.json);
-
-  const [section] = await readCollection({ kind, userId, statuses: ['collect'], limit, delayMs, spinner: !opts.json });
+  const { userId, cookies } = await resolveCollectionTarget(undefined, !opts.json);
+  const stopBefore = `${year}-01-01`;
+  const [section] = await readCollection({ kind, userId, cookies, statuses: ['collect'], limit, delayMs, stopBefore, spinner: !opts.json });
   const stat = calcStats(section.items, year);
   const label = STATUS_LABELS[kind].collect;
   // Entries come newest first; stopping at the limit inside the year means older ones were missed.
-  const oldestYear = Number(section.items.at(-1)?.date.slice(0, 4));
+  const lastDate = section.items.at(-1)?.date;
   const warnings = [...section.warnings];
-  if (section.more && !(oldestYear < year)) {
+  if (section.more && (!lastDate || lastDate >= stopBefore)) {
     warnings.push(`只读取了最近 ${limit} 条${label}记录，${year} 年更早的没有统计到，可调大 --limit`);
   }
-  const metadata = { partial: section.partial || warnings.length > section.warnings.length, warnings };
+  const metadata = { partial: section.partial || warnings.length > 0, warnings };
   printWarnings(warnings);
 
   if (opts.json) {

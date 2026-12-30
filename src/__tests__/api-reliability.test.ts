@@ -264,6 +264,23 @@ describe('partial rating and collection data', () => {
     expect(new URL(String(fetchMock.mock.calls[0]?.[0])).searchParams.get('mode')).toBe('grid');
   });
 
+  it('stops annual stats at the year boundary without truncating full collection reads', async () => {
+    const first = `<span class="subject-num">1-2 / 3</span>
+      <li class="item"><a href="/subject/1/">A</a><span class="date">2026-01-01</span></li>
+      <li class="item"><a href="/subject/2/">B</a><span class="date">2025-12-31</span></li>
+      <span class="next"><a href="?start=2">后页</a></span>`;
+    const fetchMock = vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(htmlResponse(first)).mockResolvedValueOnce(htmlResponse(first))
+      .mockResolvedValueOnce(htmlResponse('busy', 403));
+    vi.stubGlobal('fetch', fetchMock);
+    const options = { kind: 'movie', userId: 'tester', status: 'collect' } as const;
+    await expect(getUserCollectionPage({ ...options, stopBefore: '2026-01-01' }))
+      .resolves.toMatchObject({ partial: false, nextStart: 2 });
+    expect(fetchMock).toHaveBeenCalledOnce();
+    await expect(getUserCollectionPage(options)).resolves.toMatchObject({ partial: true, interrupted: true });
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+  });
+
   it('waits between upstream collection pages when pacing is requested', async () => {
     const fetchMock = vi.fn(async (input: string | URL | Request) => {
       const start = Number(new URL(String(input)).searchParams.get('start') || 0);

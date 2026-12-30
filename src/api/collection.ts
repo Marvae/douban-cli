@@ -22,6 +22,8 @@ export interface UserCollectionPageOptions {
   start?: number;
   count?: number;
   pageDelayMs?: number;
+  /** Stop paging after crossing this ISO date in the newest-first feed. */
+  stopBefore?: string;
   /** Called with the number of items read so far after each upstream page. */
   onProgress?: (fetched: number) => void;
 }
@@ -32,6 +34,8 @@ export interface UserCollectionPage {
   nextStart: number | null;
   partial: boolean;
   warnings: string[];
+  /** A failed request stopped paging. Do not start the next status. */
+  interrupted?: true;
 }
 
 interface ParsedCollectionPage {
@@ -39,7 +43,6 @@ interface ParsedCollectionPage {
   total?: number;
   expectedCount?: number;
   nextStart: number | null;
-  explicitlyEmpty: boolean;
 }
 
 const UPSTREAM_COLLECTION_PAGE_SIZE = 15;
@@ -276,8 +279,7 @@ function parseUserCollectionPageHtml(
     items,
     total,
     expectedCount,
-    nextStart: parseCollectionNextStart(html, pageUrl),
-    explicitlyEmpty
+    nextStart: parseCollectionNextStart(html, pageUrl)
   };
 }
 
@@ -306,7 +308,7 @@ async function loadUserCollectionPage(
   let total: number | undefined;
   let cursor = start;
   let nextStart: number | null = start;
-  let partial = false;
+  let interrupted = false;
   let duplicates = 0;
   const maxRequests = Math.ceil(count / UPSTREAM_COLLECTION_PAGE_SIZE) + 2;
 
@@ -324,21 +326,19 @@ async function loadUserCollectionPage(
       page = parseUserCollectionPageHtml(html, options.kind, pageUrl);
     } catch (error) {
       if (results.length === 0) throw error;
-      partial = true;
-      warnings.push(`start=${cursor} 页面获取失败: ${error instanceof Error ? error.message : String(error)}`);
+      interrupted = true;
+      warnings.push(`start=${cursor} 页面获取失败，已停止: ${error instanceof Error ? error.message : String(error)}`);
       nextStart = cursor;
       break;
     }
 
     if (page.total !== undefined) {
       if (total !== undefined && page.total !== total) {
-        partial = true;
         warnings.push(`start=${cursor} 收藏总数从 ${total} 变为 ${page.total}，分页期间可能有变动`);
       }
       total = page.total;
     }
     if (page.expectedCount !== undefined && page.items.length < page.expectedCount) {
-      partial = true;
       warnings.push(`start=${cursor} 页面预计 ${page.expectedCount} 条，实际解析 ${page.items.length} 条`);
     }
 
@@ -366,7 +366,6 @@ async function loadUserCollectionPage(
     }
     if (page.nextStart === null) {
       if (total !== undefined && cursor + page.items.length < total) {
-        partial = true;
         warnings.push(`start=${cursor} 页面缺少下一页链接`);
         nextStart = cursor + page.items.length;
       } else {
@@ -375,7 +374,6 @@ async function loadUserCollectionPage(
       break;
     }
     if (page.nextStart <= cursor) {
-      partial = true;
       warnings.push(`start=${cursor} 页面返回了无效的下一页游标 ${page.nextStart}`);
       nextStart = null;
       break;
@@ -383,46 +381,32 @@ async function loadUserCollectionPage(
 
     cursor = page.nextStart;
     nextStart = cursor;
+    const lastDate = results.at(-1)?.date;
+    if (options.stopBefore && lastDate && lastDate < options.stopBefore) break;
+    if (requestNumber + 1 === maxRequests && results.length < count) {
+      warnings.push(`达到请求页数上限，下一页从 start=${nextStart} 继续`);
+    }
   }
 
   // Page ranges count upstream rows, not unique subjects. Overlapping or
   // skipped pages can reach the last cursor without covering the whole range.
   if (duplicates > 0) {
-    partial = true;
     warnings.push(`收藏分页中有 ${duplicates} 条重复记录，去重后保留 ${results.length} 条，可能有遗漏`);
   }
-  if (!partial && total !== undefined && nextStart === null) {
+  if (!warnings.length && total !== undefined && nextStart === null) {
     const expected = Math.min(count, Math.max(0, total - start));
     if (results.length < expected) {
-      partial = true;
       warnings.push(`start=${start} 预计读取 ${expected} 条收藏，实际只有 ${results.length} 条`);
     }
   }
-  if (results.length < count && nextStart !== null && warnings.length === 0) {
-    partial = true;
-    warnings.push(`达到请求页数上限，下一页从 start=${nextStart} 继续`);
-  }
-
   return {
-    items: results.slice(0, count),
-    total,
-    nextStart,
-    partial,
-    warnings
+    items: results, total, nextStart, partial: warnings.length > 0, warnings,
+    ...(interrupted && { interrupted: true })
   };
 }
 
 export function getUserCollectionPage(options: UserCollectionPageOptions): Promise<UserCollectionPage> {
   return loadUserCollectionPage(options);
-}
-
-function loadAuthenticatedUserCollectionPage(
-  options: UserCollectionPageOptions,
-  cookies: string
-): Promise<UserCollectionPage> {
-  const cookieHeader = cookies.trim();
-  if (!cookieHeader) throw new Error('登录 Cookie 不能为空');
-  return loadUserCollectionPage(options, cookieHeader);
 }
 
 /**
@@ -436,7 +420,7 @@ export async function getUserCollectionPageWithSession(
   const cookieHeader = cookies?.trim();
   if (!cookieHeader) return getUserCollectionPage(options);
   try {
-    return await loadAuthenticatedUserCollectionPage(options, cookieHeader);
+    return await loadUserCollectionPage(options, cookieHeader);
   } catch (error) {
     if (!(error instanceof HttpRequestError && error.code === 'AUTH_REQUIRED')) throw error;
     const page = await getUserCollectionPage(options);

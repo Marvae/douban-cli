@@ -20,13 +20,14 @@ interface Options {
   meta?: boolean;
 }
 
-/** A configured user takes precedence over the signed-in account. */
-export async function resolveCurrentUser(showSpinner: boolean): Promise<string> {
-  const configured = readConfig().user?.trim();
-  if (configured) return configured;
+/** Keep the verified identity and its session together throughout a read. */
+export async function resolveCollectionTarget(explicitUser: string | undefined, showSpinner: boolean) {
+  const userId = (explicitUser ?? readConfig().user)?.trim();
+  if (userId) return { userId, cookies: await getOptionalSessionCookies() };
+  if (explicitUser !== undefined) throw new CliArgumentError('用户 ID 不能为空');
   try {
     const auth = await withSpinner('正在识别当前登录用户...', () => ensureAuth(), showSpinner);
-    return auth.accountId;
+    return { userId: auth.accountId, cookies: auth.cookies };
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     throw new Error(`${message}；也可以用 douban config --user <id> 指定默认用户`, { cause: error });
@@ -48,11 +49,10 @@ async function showCollection(kind: SubjectKind, opts: Options, explicitUser?: s
   const [status] = pickStatuses(kind, opts);
   const page = parsePositiveInt(opts.page, '--page', 1);
   const limit = parsePositiveInt(opts.limit, '--limit', PAGE_SIZE);
-  const userId = explicitUser ?? await resolveCurrentUser(!opts.json);
+  const { userId, cookies } = await resolveCollectionTarget(explicitUser, !opts.json);
   const owner = explicitUser ? `用户 ${userId} ` : '我';
   const noun = kind === 'movie' ? '片单' : '书单';
   const label = STATUS_LABELS[kind][status];
-  const cookies = await getOptionalSessionCookies();
   const load = async (current: number) => {
     const start = pageToOffset(current, limit);
     const result = await withSpinner(`正在获取${owner}的${label}${noun}...`,

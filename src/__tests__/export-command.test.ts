@@ -114,8 +114,9 @@ describe('export', () => {
   });
 
   it('protects a book backup even when the API returns partial data without throwing', async () => {
-    mocks.getPage.mockResolvedValueOnce(page([entry('7')], null, { partial: true, warnings: ['缺少条目'] }));
-    await run('book', 'export', '--wish', '-o', 'my.books.csv');
+    mocks.getPage.mockResolvedValueOnce(page([entry('7')], 1, { interrupted: true, partial: true, warnings: ['HTTP 429'] }));
+    await run('book', 'export', '-o', 'my.books.csv');
+    expect(mocks.getPage).toHaveBeenCalledOnce();
     expect(mocks.secureAtomicWriteFile).toHaveBeenCalledOnce();
     expect(mocks.secureAtomicWriteFile).toHaveBeenCalledWith(path.resolve('my.books.partial.csv'), expect.any(String));
     expect(process.exitCode).toBe(2);
@@ -159,7 +160,7 @@ describe('stats', () => {
     const result = JSON.parse(String(vi.mocked(console.log).mock.calls[0]?.[0]));
     expect(result).toMatchObject({ user: { id: 'alice' }, year: 2026, total: 2, avgScore: '3.00', metadata: { partial: false } });
     expect(result.byMonth[9]).toBe(1);
-    expect(mocks.getPage.mock.calls[0]?.[0]).toMatchObject({ kind: 'movie', status: 'collect', count: 1000 });
+    expect(mocks.getPage.mock.calls[0]?.[0]).toMatchObject({ kind: 'movie', status: 'collect', count: 1000, stopBefore: '2026-01-01' });
   });
 
   it('warns when the limit stops inside the year', async () => {

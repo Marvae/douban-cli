@@ -103,7 +103,7 @@ describe('collection and config commands', () => {
       accountName: 'Alice',
       updatedAt: '2026-08-10T00:00:00.000Z'
     });
-    authMocks.getOptionalSessionCookies.mockResolvedValue('dbcl2=secret');
+    authMocks.getOptionalSessionCookies.mockResolvedValue('dbcl2=different-account');
     apiMocks.getUserCollectionPage.mockResolvedValue({
       items: [], total: 0, nextStart: null, partial: false, warnings: []
     });
@@ -112,6 +112,7 @@ describe('collection and config commands', () => {
     await createProgram().parseAsync(['node', 'douban', 'me', '--json']);
 
     expect(authMocks.ensureAuth).toHaveBeenCalledOnce();
+    expect(authMocks.getOptionalSessionCookies).not.toHaveBeenCalled();
     expect(apiMocks.getUserCollectionPage).toHaveBeenCalledWith({
       kind: 'movie', userId: 'alice', status: 'collect', start: 0, count: 15
     }, 'dbcl2=secret');
