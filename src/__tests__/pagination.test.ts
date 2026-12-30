@@ -1,102 +1,47 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { withPagination } from '../ui/pagination.ts';
 
-afterEach(() => {
-  vi.clearAllMocks();
-});
-
-function createReadline(answers: string[]) {
-  const pending = [...answers];
-  const question = vi.fn((_: string, callback: (answer: string) => void) => {
-    callback(pending.shift() ?? 'q');
-  });
+async function paginate(answers: string[], options: { total?: number; startPage?: number; pageSize?: number; interactive?: boolean; interrupted?: boolean } = {}) {
+  const { total = 2, startPage = 1, interactive = true, interrupted } = options;
+  const question = vi.fn((_: string, reply: (answer: string) => void) => reply(answers.shift() ?? 'q'));
   const close = vi.fn();
-  const once = vi.fn().mockReturnThis();
-  const removeListener = vi.fn().mockReturnThis();
-
-  return {
-    readline: { question, close, once, removeListener },
-    question,
-    close
-  };
+  const fetchPage = vi.fn(async (page: number) => ({ items: [page], hasMore: page < total, total, interrupted }));
+  const renderPage = vi.fn();
+  const writeMessage = vi.fn();
+  await withPagination({
+    startPage, interactive, fetchPage, renderPage, writeMessage, pageSize: options.pageSize, prompt: 'next?',
+    createReadline: () => ({ question, close, once: vi.fn(), removeListener: vi.fn() })
+  });
+  return { question, close, renderPage, writeMessage, fetched: fetchPage.mock.calls.map(([page]) => page) };
 }
 
 describe('pagination', () => {
   it.each([true, false])('stops on an interrupted page without skipping ahead (interactive: %s)', async interactive => {
-    const { readline, question } = createReadline(['n']);
-    const renderPage = vi.fn();
-    const writeMessage = vi.fn();
-    await withPagination({
-      fetchPage: async () => ({ items: ['a'], hasMore: true, interrupted: true }),
-      renderPage, writeMessage, interactive, createReadline: () => readline
-    });
+    const { renderPage, question, writeMessage } = await paginate(['n'], { interactive, interrupted: true });
     expect(renderPage).toHaveBeenCalledOnce();
     expect(question).not.toHaveBeenCalled();
     expect(writeMessage).not.toHaveBeenCalled();
   });
 
   it('loads one page and exits when the user enters q', async () => {
-    const { readline, question, close } = createReadline(['q']);
-    const fetchPage = vi.fn().mockResolvedValue({ items: ['a'], total: 2, hasMore: true });
-    const renderPage = vi.fn();
-
-    await withPagination({
-      fetchPage,
-      renderPage,
-      prompt: 'next?',
-      interactive: true,
-      createReadline: () => readline
-    });
-
-    expect(fetchPage).toHaveBeenCalledTimes(1);
-    expect(renderPage).toHaveBeenCalledWith(['a'], 1, 2, true);
-    expect(question).toHaveBeenCalledTimes(1);
+    const { question, close, renderPage, fetched } = await paginate(['q']);
+    expect(fetched).toEqual([1]);
+    expect(renderPage).toHaveBeenCalledWith([1], 1, 2, true);
+    expect(question).toHaveBeenCalledOnce();
     expect(question).toHaveBeenCalledWith('[第 1 页] next?', expect.any(Function));
-    expect(close).toHaveBeenCalledTimes(1);
+    expect(close).toHaveBeenCalledOnce();
   });
 
   it('supports next, previous, and jump while caching visited pages', async () => {
-    const { readline, close } = createReadline(['n', 'p', '', 'g 3', 'q']);
-    const fetchPage = vi.fn(async (page: number) => ({
-      items: [`page-${page}`],
-      total: 3,
-      hasMore: page < 3
-    }));
-    const renderPage = vi.fn();
-
-    await withPagination({
-      fetchPage,
-      renderPage,
-      interactive: true,
-      createReadline: () => readline
-    });
-
-    expect(fetchPage.mock.calls.map(([page]) => page)).toEqual([1, 2, 3]);
+    const { fetched, renderPage, close } = await paginate(['n', 'p', '', 'g 3', 'q'], { total: 3 });
+    expect(fetched).toEqual([1, 2, 3]);
     expect(renderPage.mock.calls.map(([, page]) => page)).toEqual([1, 2, 1, 2, 3]);
     expect(close).toHaveBeenCalledOnce();
   });
 
   it('keeps the current page for boundary and invalid input', async () => {
-    const { readline } = createReadline(['n', 'p', 'p', 'g 999', 'g 999999999999999999999', 'invalid', 'q']);
-    const fetchPage = vi.fn(async (page: number) => ({
-      items: [`page-${page}`],
-      total: 2,
-      hasMore: page < 2
-    }));
-    const renderPage = vi.fn();
-    const writeMessage = vi.fn();
-
-    await withPagination({
-      fetchPage,
-      renderPage,
-      startPage: 2,
-      pageSize: 1,
-      interactive: true,
-      createReadline: () => readline,
-      writeMessage
-    });
-
-    expect(fetchPage.mock.calls.map(([page]) => page)).toEqual([2, 1]);
+    const { fetched, writeMessage } = await paginate(['n', 'p', 'p', 'g 999', 'g 999999999999999999999', 'invalid', 'q'], { startPage: 2, pageSize: 1 });
+    expect(fetched).toEqual([2, 1]);
     expect(writeMessage).toHaveBeenCalledWith('已到最后一页');
     expect(writeMessage).toHaveBeenCalledWith('已经是第一页');
     expect(writeMessage).toHaveBeenCalledWith('页码超出范围，共 2 页');
@@ -105,29 +50,16 @@ describe('pagination', () => {
   });
 
   it('does not prompt when the first page is also the last page', async () => {
-    const { readline, question, close } = createReadline([]);
-    const fetchPage = vi.fn().mockResolvedValue({ items: ['x'], total: 1, hasMore: false });
-    const renderPage = vi.fn();
-
-    await withPagination({
-      fetchPage,
-      renderPage,
-      interactive: true,
-      createReadline: () => readline
-    });
-
+    const { question, close } = await paginate([], { total: 1 });
     expect(question).not.toHaveBeenCalled();
     expect(close).toHaveBeenCalledOnce();
   });
 
   it('renders exactly one page in non-interactive mode', async () => {
-    const fetchPage = vi.fn().mockResolvedValue({ items: ['first'], total: 10, hasMore: true });
-    const renderPage = vi.fn();
-
-    await withPagination({ fetchPage, renderPage, startPage: 2, interactive: false });
-
-    expect(fetchPage).toHaveBeenCalledOnce();
-    expect(fetchPage).toHaveBeenCalledWith(2);
-    expect(renderPage).toHaveBeenCalledWith(['first'], 2, 10, true);
+    const { fetched, renderPage, question, writeMessage } = await paginate([], { startPage: 2, total: 10, interactive: false });
+    expect(fetched).toEqual([2]);
+    expect(renderPage).toHaveBeenCalledWith([2], 2, 10, true);
+    expect(question).not.toHaveBeenCalled();
+    expect(writeMessage).toHaveBeenCalledWith(expect.stringContaining('--page 3'));
   });
 });

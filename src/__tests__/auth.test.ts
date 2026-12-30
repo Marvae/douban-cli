@@ -56,6 +56,18 @@ function profileHtml(id: string, name: string): string {
   return `<title>${name}</title><a class="lnk-mine" href="https://www.douban.com/people/${id}/">${name}</a>`;
 }
 
+function mockBrowserPrompt(tty = true) {
+  const question = vi.fn().mockResolvedValue('');
+  const spawnSyncMock = vi.fn().mockReturnValue({ status: 0 });
+  const getCookies = vi.fn();
+  vi.doMock('node:child_process', () => ({ spawnSync: spawnSyncMock }));
+  vi.doMock('node:readline/promises', () => ({ default: { createInterface: () => ({ question, close: vi.fn() }) } }));
+  vi.doMock('@steipete/sweet-cookie', () => ({ getCookies }));
+  vi.stubGlobal('fetch', vi.fn(async () => new Response(profileHtml('alice', 'Alice'))));
+  Object.defineProperty(process.stdin, 'isTTY', { value: tty, configurable: true });
+  return { spawnSyncMock, getCookies, question };
+}
+
 async function seedBrowserCache() {
   const reader = vi.fn().mockResolvedValue({
     cookies: [{ name: 'dbcl2', value: 'sample', source: { browser: 'chrome' } }],
@@ -219,25 +231,21 @@ describe('authentication safety', () => {
     expect(auth.parseNetscapeCookies(contents)).toBeNull();
   });
 
-  it('imports a Cookie header only from explicit non-TTY stdin and stores it privately', async () => {
-    const fetchMock = vi.fn().mockResolvedValue(new Response(profileHtml('alice', 'Alice'), { status: 200 }));
+  it.each(['stdin', 'file'])('verifies and privately stores only auth cookies from %s', async source => {
+    const fetchMock = vi.fn().mockResolvedValue(new Response(profileHtml('alice', 'Alice')));
     vi.stubGlobal('fetch', fetchMock);
     const auth = await import('../auth/index.ts');
-
-    const session = await auth.loginFromCookieStdin(cookieStdin(
-      'Cookie: dbcl2="manual-account"; ck=manual-csrf; bid=discarded\n'
-    ));
-
-    expect(session).toMatchObject({
-      source: 'Manual stdin',
-      accountId: 'alice',
-      accountName: 'Alice'
-    });
-    expect(new Headers(fetchMock.mock.calls[0]?.[1]?.headers).get('Cookie'))
-      .toBe('dbcl2=manual-account; ck=manual-csrf');
-    const cacheText = readFileSync(authCachePath(), 'utf8');
-    expect(cacheText).not.toContain('manual-account');
-    expect(cacheText).not.toContain('manual-csrf');
+    const file = path.join(tempHome, 'douban-cookies.txt');
+    if (source === 'file') writeFileSync(file, [
+      '# Netscape HTTP Cookie File',
+      netscapeCookieLine('dbcl2', '"manual-account"', { httpOnly: true }),
+      netscapeCookieLine('ck', 'manual-csrf')
+    ].join('\n'));
+    const session = source === 'file' ? await auth.loginFromCookieFile(file)
+      : await auth.loginFromCookieStdin(cookieStdin('Cookie: dbcl2="manual-account"; ck=manual-csrf; bid=discarded\n'));
+    expect(session).toMatchObject({ source: `Manual ${source}`, accountId: 'alice', accountName: 'Alice' });
+    expect(new Headers(fetchMock.mock.calls[0][1].headers).get('Cookie')).toBe('dbcl2=manual-account; ck=manual-csrf');
+    expect(readFileSync(authCachePath(), 'utf8')).not.toMatch(/manual-account|manual-csrf/);
   });
 
   it('rejects TTY, empty, oversized, and injected stdin before verification', async () => {
@@ -256,27 +264,6 @@ describe('authentication safety', () => {
 
     expect(fetchMock).not.toHaveBeenCalled();
     expect(existsSync(authCachePath())).toBe(false);
-  });
-
-  it('imports only a regular Netscape cookies.txt file', async () => {
-    const cookieFile = path.join(tempHome, 'douban-cookies.txt');
-    writeFileSync(cookieFile, [
-      '# Netscape HTTP Cookie File',
-      netscapeCookieLine('dbcl2', '"file-account"', { httpOnly: true }),
-      netscapeCookieLine('ck', 'file-csrf')
-    ].join('\n'));
-    const fetchMock = vi.fn().mockResolvedValue(new Response(profileHtml('alice', 'Alice'), { status: 200 }));
-    vi.stubGlobal('fetch', fetchMock);
-    const auth = await import('../auth/index.ts');
-
-    const session = await auth.loginFromCookieFile(cookieFile);
-
-    expect(session).toMatchObject({ source: 'Manual file', accountId: 'alice' });
-    expect(new Headers(fetchMock.mock.calls[0]?.[1]?.headers).get('Cookie'))
-      .toBe('dbcl2=file-account; ck=file-csrf');
-    const cacheText = readFileSync(authCachePath(), 'utf8');
-    expect(cacheText).not.toContain('file-account');
-    expect(cacheText).not.toContain('file-csrf');
   });
 
   it('rejects non-regular and oversized Cookie files before verification', async () => {
@@ -359,20 +346,8 @@ describe('authentication safety', () => {
   });
 
   it('opens a browser only when explicitly requested', async () => {
-    const spawnSyncMock = vi.fn().mockReturnValue({ status: 0 });
-    const question = vi.fn().mockResolvedValue('');
-    const close = vi.fn();
-    const getCookies = vi.fn().mockResolvedValue({
-      cookies: [{ name: 'dbcl2', value: 'browser-secret', source: { browser: 'chrome' } }],
-      warnings: []
-    });
-    vi.doMock('node:child_process', () => ({ spawnSync: spawnSyncMock }));
-    vi.doMock('node:readline/promises', () => ({
-      default: { createInterface: () => ({ question, close }) }
-    }));
-    vi.doMock('@steipete/sweet-cookie', () => ({ getCookies }));
-    vi.stubGlobal('fetch', vi.fn(async () => new Response(profileHtml('alice', 'Alice'), { status: 200 })));
-    Object.defineProperty(process.stdin, 'isTTY', { value: true, configurable: true });
+    const { spawnSyncMock, question, getCookies } = mockBrowserPrompt();
+    getCookies.mockResolvedValue({ cookies: [{ name: 'dbcl2', value: 'browser-secret', source: { browser: 'chrome' } }], warnings: [] });
     const auth = await import('../auth/index.ts');
 
     await auth.loginWithBrowser({ browser: 'chrome' });
@@ -389,14 +364,9 @@ describe('authentication safety', () => {
   });
 
   it('opens the page before requesting access, never re-prompts on an empty read, and honors cancellation', async () => {
-    const spawnSyncMock = vi.fn().mockReturnValue({ status: 0 });
-    const question = vi.fn().mockResolvedValueOnce('').mockResolvedValueOnce('o').mockResolvedValueOnce('').mockResolvedValueOnce('n');
-    const getCookies = vi.fn().mockResolvedValue({ cookies: [], warnings: [] });
-    vi.doMock('node:child_process', () => ({ spawnSync: spawnSyncMock }));
-    vi.doMock('node:readline/promises', () => ({ default: { createInterface: () => ({ question, close: vi.fn() }) } }));
-    vi.doMock('@steipete/sweet-cookie', () => ({ getCookies }));
-    vi.stubGlobal('fetch', vi.fn(async () => new Response(profileHtml('alice', 'Alice'), { status: 200 })));
-    Object.defineProperty(process.stdin, 'isTTY', { value: true, configurable: true });
+    const { spawnSyncMock, question, getCookies } = mockBrowserPrompt();
+    for (const reply of ['', 'o', '', 'n']) question.mockResolvedValueOnce(reply);
+    getCookies.mockResolvedValue({ cookies: [], warnings: [] });
     const auth = await import('../auth/index.ts');
 
     await expect(auth.loginWithBrowser({ browser: 'chrome' })).rejects.toThrow('未从 Chrome 读到');
@@ -444,19 +414,11 @@ describe('authentication safety', () => {
   describe('browser login', () => {
     function mockBrowserLogin(stamps: Array<string | null | undefined>) {
       const stampMock = vi.fn(async () => (stamps.length > 1 ? stamps.shift() : stamps[0]));
-      const question = vi.fn().mockResolvedValue('');
-      const spawnSyncMock = vi.fn().mockReturnValue({ status: 0 });
-      const getCookies = vi.fn();
-      vi.doMock('node:child_process', () => ({ spawnSync: spawnSyncMock }));
-      vi.doMock('node:readline/promises', () => ({ default: { createInterface: () => ({ question, close: vi.fn() }) } }));
-      vi.doMock('@steipete/sweet-cookie', () => ({ getCookies }));
       vi.doMock('../auth/browser-cookies.ts', async (importOriginal) => ({
         ...await importOriginal<typeof import('../auth/browser-cookies.ts')>(),
         storedDoubanLoginStamp: stampMock
       }));
-      vi.stubGlobal('fetch', vi.fn(async () => new Response(profileHtml('alice', 'Alice'), { status: 200 })));
-      Object.defineProperty(process.stdin, 'isTTY', { value: true, configurable: true });
-      return { spawnSyncMock, getCookies };
+      return mockBrowserPrompt();
     }
 
     afterEach(() => {
@@ -517,15 +479,7 @@ describe('authentication safety', () => {
     { tty: false, options: { open: true }, error: 'douban login 需要交互式终端' },
     { tty: true, options: { browser: 'chrome' as const, profile: 'Profile 2', open: true }, error: '--open 无法保证打开指定浏览器 profile' }
   ])('rejects $options before prompting or opening the browser (tty: $tty)', async ({ tty, options, error }) => {
-    const spawnSyncMock = vi.fn();
-    const question = vi.fn();
-    const getCookies = vi.fn();
-    vi.doMock('node:child_process', () => ({ spawnSync: spawnSyncMock }));
-    vi.doMock('node:readline/promises', () => ({
-      default: { createInterface: () => ({ question, close: vi.fn() }) }
-    }));
-    vi.doMock('@steipete/sweet-cookie', () => ({ getCookies }));
-    Object.defineProperty(process.stdin, 'isTTY', { value: tty, configurable: true });
+    const { spawnSyncMock, question, getCookies } = mockBrowserPrompt(tty);
     const auth = await import('../auth/index.ts');
     await expect(auth.loginWithBrowser(options)).rejects.toThrow(error);
 
@@ -567,25 +521,10 @@ describe('authentication safety', () => {
     const program = new Command();
     registerAuthCommands(program);
 
-    await program.parseAsync([
-      'node',
-      'douban',
-      'login',
-      '--cookie-file',
-      cookieFile,
-      '--json'
-    ]);
-
-    const output = String(stdout.mock.calls[0]?.[0]);
-    expect(JSON.parse(output)).toMatchObject({
-      source: 'Manual file',
-      accountId: 'alice',
-      accountName: 'Alice'
-    });
-    expect(output).not.toContain('json-account');
-    expect(output).not.toContain('json-csrf');
-    expect(output).not.toContain('dbcl2');
-    expect(output).not.toContain('cookies');
+    await program.parseAsync(['node', 'douban', 'login', '--cookie-file', cookieFile, '--json']);
+    const output = String(stdout.mock.calls[0][0]);
+    expect(JSON.parse(output)).toMatchObject({ source: 'Manual file', accountId: 'alice', accountName: 'Alice' });
+    expect(output).not.toMatch(/json-account|json-csrf|dbcl2|cookies/);
   });
 
   it('opens the login page, which lands on the account page, in the selected browser', async () => {

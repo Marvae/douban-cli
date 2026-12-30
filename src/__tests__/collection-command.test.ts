@@ -1,184 +1,112 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Command } from 'commander';
 import { existsSync, lstatSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-
-const apiMocks = vi.hoisted(() => ({
-  getUserCollectionPage: vi.fn()
-}));
-const authMocks = vi.hoisted(() => ({
-  ensureAuth: vi.fn(),
-  getOptionalSessionCookies: vi.fn()
-}));
-
-vi.mock('../api/collection.js', () => ({
-  getUserCollectionPageWithSession: apiMocks.getUserCollectionPage
-}));
-vi.mock('../auth/index.js', () => authMocks);
-vi.mock('../ui/spinner.js', () => ({
-  withSpinner: vi.fn(async (_message: string, task: () => Promise<unknown>) => task())
-}));
-
 import { registerCollectionCommands } from '../commands/collection.ts';
 import { registerConfigCommand } from '../commands/config.ts';
 
+const { page, ensureAuth, getOptionalSessionCookies } = vi.hoisted(() => ({
+  page: vi.fn(), ensureAuth: vi.fn(), getOptionalSessionCookies: vi.fn()
+}));
+vi.mock('../api/collection.js', () => ({ getUserCollectionPageWithSession: page }));
+vi.mock('../auth/index.js', () => ({ ensureAuth, getOptionalSessionCookies }));
+
 const originalArgv = process.argv;
-const originalHome = process.env.HOME;
-const originalCliHome = process.env.DOUBAN_CLI_HOME;
-const tempDirectories: string[] = [];
+let home: string;
+let configPath: string;
+
+beforeEach(() => {
+  home = mkdtempSync(path.join(os.tmpdir(), 'douban-config-'));
+  configPath = path.join(home, 'storage', 'config.json');
+  vi.stubEnv('HOME', home);
+  vi.stubEnv('DOUBAN_CLI_HOME', path.dirname(configPath));
+  vi.spyOn(console, 'log').mockImplementation(() => undefined);
+  vi.spyOn(console, 'error').mockImplementation(() => undefined);
+  page.mockResolvedValue({ items: [], total: 0, nextStart: null, partial: false, warnings: [] });
+});
 
 afterEach(() => {
   process.argv = originalArgv;
   process.exitCode = undefined;
-  if (originalHome === undefined) delete process.env.HOME;
-  else process.env.HOME = originalHome;
-  if (originalCliHome === undefined) delete process.env.DOUBAN_CLI_HOME;
-  else process.env.DOUBAN_CLI_HOME = originalCliHome;
-  for (const directory of tempDirectories.splice(0)) {
-    rmSync(directory, { recursive: true, force: true });
-  }
+  vi.unstubAllEnvs();
   vi.clearAllMocks();
   vi.restoreAllMocks();
+  rmSync(home, { recursive: true, force: true });
 });
 
-function useTempStorage(): { tempHome: string; storageDirectory: string } {
-  const tempHome = mkdtempSync(path.join(os.tmpdir(), 'douban-config-'));
-  tempDirectories.push(tempHome);
-  const storageDirectory = path.join(tempHome, 'storage');
-  process.env.HOME = tempHome;
-  process.env.DOUBAN_CLI_HOME = storageDirectory;
-  return { tempHome, storageDirectory };
-}
-
-function createProgram(): Command {
-  const program = new Command();
-  program.exitOverride();
+async function run(...args: string[]) {
+  const program = new Command().exitOverride();
   registerCollectionCommands(program, program.command('book'));
   registerConfigCommand(program);
-  return program;
+  process.argv = ['node', 'douban', ...args];
+  await program.parseAsync(process.argv);
 }
+
+const result = () => JSON.parse(vi.mocked(console.log).mock.calls.at(-1)![0]);
+const firstPage = { kind: 'movie', userId: 'alice', status: 'collect', start: 0, count: 15 };
 
 describe('collection and config commands', () => {
   it.each([
     [['user', 'alice', '--page', '3', '--limit', '10', '--json'], 'movie', 'collect'],
     [['book', 'user', 'alice', '--reading', '--page', '3', '--limit', '10'], 'book', 'do']
   ] as const)('reads only the requested page for %j with the local session', async (args, kind, status) => {
-    apiMocks.getUserCollectionPage.mockResolvedValue({
+    page.mockResolvedValue({
       items: [{ kind, id: '42', title: 'Example', url: '', rating: 0, date: '', comment: '', cover: '' }],
-      total: 100,
-      nextStart: 30,
-      partial: false,
-      warnings: []
+      total: 100, nextStart: 30, partial: false, warnings: []
     });
-    authMocks.getOptionalSessionCookies.mockResolvedValue('dbcl2=alice');
-    const stdout = vi.spyOn(console, 'log').mockImplementation(() => undefined);
-
-    await createProgram().parseAsync(['node', 'douban', ...args]);
-
-    expect(apiMocks.getUserCollectionPage).toHaveBeenCalledOnce();
-    expect(apiMocks.getUserCollectionPage).toHaveBeenCalledWith({ kind, userId: 'alice', status, start: 20, count: 10 }, 'dbcl2=alice');
-    expect(stdout.mock.calls.flat().join('\n')).toContain('42');
+    getOptionalSessionCookies.mockResolvedValue('dbcl2=alice');
+    await run(...args);
+    expect(page).toHaveBeenCalledOnce();
+    expect(page).toHaveBeenCalledWith({ kind, userId: 'alice', status, start: 20, count: 10 }, 'dbcl2=alice');
+    expect(vi.mocked(console.log).mock.calls.flat().join('\n')).toContain('42');
   });
 
   it('rejects conflicting collection status flags before fetching', async () => {
-    process.argv = ['node', 'douban', 'user', 'alice', '--wish', '--doing', '--json'];
-    const stderr = vi.spyOn(console, 'error').mockImplementation(() => undefined);
-
-    await createProgram().parseAsync(process.argv);
-
-    expect(apiMocks.getUserCollectionPage).not.toHaveBeenCalled();
-    const payload = JSON.parse(String(stderr.mock.calls[0]?.[0]));
-    expect(payload.error.code).toBe('INVALID_ARGUMENT');
+    await run('user', 'alice', '--wish', '--doing', '--json');
+    expect(page).not.toHaveBeenCalled();
+    expect(JSON.parse(vi.mocked(console.error).mock.calls[0][0]).error.code).toBe('INVALID_ARGUMENT');
     expect(process.exitCode).toBe(1);
   });
 
   it('uses the verified session identity for me without another profile lookup', async () => {
-    useTempStorage();
-    authMocks.ensureAuth.mockResolvedValue({
-      dbcl2: 'secret',
-      cookies: 'dbcl2=secret',
-      source: 'Chrome',
-      accountId: 'alice',
-      accountName: 'Alice',
-      updatedAt: '2026-08-10T00:00:00.000Z'
-    });
-    authMocks.getOptionalSessionCookies.mockResolvedValue('dbcl2=different-account');
-    apiMocks.getUserCollectionPage.mockResolvedValue({
-      items: [], total: 0, nextStart: null, partial: false, warnings: []
-    });
-    vi.spyOn(console, 'log').mockImplementation(() => undefined);
-
-    await createProgram().parseAsync(['node', 'douban', 'me', '--json']);
-
-    expect(authMocks.ensureAuth).toHaveBeenCalledOnce();
-    expect(authMocks.getOptionalSessionCookies).not.toHaveBeenCalled();
-    expect(apiMocks.getUserCollectionPage).toHaveBeenCalledWith({
-      kind: 'movie', userId: 'alice', status: 'collect', start: 0, count: 15
-    }, 'dbcl2=secret');
+    ensureAuth.mockResolvedValue({ cookies: 'dbcl2=secret', accountId: 'alice' });
+    getOptionalSessionCookies.mockResolvedValue('dbcl2=different-account');
+    await run('me', '--json');
+    expect(ensureAuth).toHaveBeenCalledOnce();
+    expect(getOptionalSessionCookies).not.toHaveBeenCalled();
+    expect(page).toHaveBeenCalledWith(firstPage, 'dbcl2=secret');
   });
 
-  it.each([undefined, 'dbcl2=cached-account'])('reads the configured user with the optional session %s', async (cookies) => {
-    useTempStorage();
-    vi.spyOn(console, 'log').mockImplementation(() => undefined);
-    await createProgram().parseAsync(['node', 'douban', 'config', '--user', 'alice', '--json']);
-    authMocks.getOptionalSessionCookies.mockResolvedValue(cookies);
-    apiMocks.getUserCollectionPage.mockResolvedValue({
-      items: [], total: 0, nextStart: null, partial: false, warnings: []
-    });
-
-    await createProgram().parseAsync(['node', 'douban', 'me', '--meta']);
-    expect(JSON.parse(String(vi.mocked(console.log).mock.calls.at(-1)?.[0]))).toMatchObject({
-      user: { id: 'alice' }, total: 0, nextStart: null, items: [], warnings: [], partial: false
-    });
-    expect(authMocks.ensureAuth).not.toHaveBeenCalled();
-    expect(apiMocks.getUserCollectionPage).toHaveBeenCalledWith({
-      kind: 'movie', userId: 'alice', status: 'collect', start: 0, count: 15
-    }, cookies);
+  it.each([undefined, 'dbcl2=cached-account'])('reads the configured user with the optional session %s', async cookies => {
+    await run('config', '--user', 'alice', '--json');
+    getOptionalSessionCookies.mockResolvedValue(cookies);
+    await run('me', '--meta');
+    expect(result()).toMatchObject({ user: { id: 'alice' }, total: 0, nextStart: null, items: [], warnings: [], partial: false });
+    expect(ensureAuth).not.toHaveBeenCalled();
+    expect(page).toHaveBeenCalledWith(firstPage, cookies);
   });
 
   it('stores config in a private DOUBAN_CLI_HOME directory', async () => {
-    const { storageDirectory } = useTempStorage();
-    vi.spyOn(console, 'log').mockImplementation(() => undefined);
-
-    await createProgram().parseAsync([
-      'node',
-      'douban',
-      'config',
-      '--user',
-      'alice',
-      '--json'
-    ]);
-
-    const configPath = path.join(storageDirectory, 'config.json');
+    await run('config', '--user', 'alice', '--json');
     expect(JSON.parse(readFileSync(configPath, 'utf8'))).toEqual({ user: 'alice' });
-    expect(lstatSync(storageDirectory).mode & 0o777).toBe(0o700);
+    expect(lstatSync(path.dirname(configPath)).mode & 0o777).toBe(0o700);
     expect(lstatSync(configPath).mode & 0o777).toBe(0o600);
   });
 
-  it('keeps the configured user but ignores legacy login preferences', async () => {
-    const { storageDirectory } = useTempStorage();
-    const log = vi.spyOn(console, 'log').mockImplementation(() => undefined);
-    const configPath = path.join(storageDirectory, 'config.json');
-
-    await createProgram().parseAsync(['node', 'douban', 'config', '--user', 'alice', '--json']);
-    writeFileSync(configPath, JSON.stringify({ user: 'alice', login: { browser: 'arc', profile: 'Profile 2' } }), { mode: 0o600 });
-    await createProgram().parseAsync(['node', 'douban', 'config', '--json']);
-    expect(JSON.parse(String(log.mock.calls.at(-1)?.[0]))).toEqual({ user: 'alice' });
+  it('ignores legacy login preferences without dropping the user', async () => {
+    await run('config', '--user', 'alice', '--json');
+    writeFileSync(configPath, JSON.stringify({ user: 'alice', login: { browser: 'arc', profile: 'Profile 2' } }));
+    await run('config', '--json');
+    expect(result()).toEqual({ user: 'alice' });
   });
 
   it('migrates the legacy config after validating the new copy', async () => {
-    const { tempHome, storageDirectory } = useTempStorage();
-    const legacyPath = path.join(tempHome, '.douban-cli.json');
-    const configPath = path.join(storageDirectory, 'config.json');
-    writeFileSync(legacyPath, '{"user":"legacy-user"}\n');
-    const stdout = vi.spyOn(console, 'log').mockImplementation(() => undefined);
-
-    await createProgram().parseAsync(['node', 'douban', 'config', '--json']);
-
-    expect(existsSync(legacyPath)).toBe(false);
+    const legacy = path.join(home, '.douban-cli.json');
+    writeFileSync(legacy, '{"user":"legacy-user"}\n');
+    await run('config', '--json');
+    expect(existsSync(legacy)).toBe(false);
     expect(JSON.parse(readFileSync(configPath, 'utf8'))).toEqual({ user: 'legacy-user' });
-    expect(JSON.parse(String(stdout.mock.calls[0]?.[0]))).toEqual({ user: 'legacy-user' });
+    expect(result()).toEqual({ user: 'legacy-user' });
   });
-
 });
