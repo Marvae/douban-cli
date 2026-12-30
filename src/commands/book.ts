@@ -3,11 +3,8 @@ import {
   BOOK_CHART_CATEGORIES,
   BOOK_LATEST_CATEGORIES,
   getBookChart,
-  getBookComments,
   getBookInfo,
-  getBookNotes,
   getBookRatingStats,
-  getBookReviews,
   getBookTop250,
   getLatestBooks,
   searchBooks,
@@ -28,14 +25,12 @@ import {
   compactNumber,
   formatTrend,
   idColumn,
-  printListHeading,
-  printPosts,
   printRatingBars,
   renderTable,
-  subjectLabel,
   type TableColumn
 } from '../ui/output.js';
 import { resolveSubject } from './resolve.js';
+import { registerPosts } from './posts.js';
 
 function renderBookList(items: BookItem[], heading: string, offset = 0): void {
   console.log(`\n${heading}\n`);
@@ -255,128 +250,7 @@ export function registerBookCommands(program: Command): Command {
       console.log(`读过: ${compactNumber(stats.done_count)}`);
     }));
 
-  book
-    .command('comments <query>')
-    .description('热门短评（ID、ISBN 或书名）')
-    .option('-p, --page <n>', '页码（从 1 开始）', '1')
-    .option('-n, --limit <n>', '每页数量', '20')
-    .option('--json', '以 JSON 输出')
-    .action(withErrorHandler((args) => ({
-      command: 'book comments',
-      target: `书籍: ${String(args[0])}`,
-      suggestion: '可尝试：douban book comments 三体'
-    }), async (query, opts) => {
-      const { id, title } = await resolveSubject('book', query, Boolean(opts.json));
-      const limit = parsePositiveInt(opts.limit, '--limit', 20);
-      const page = parsePositiveInt(opts.page, '--page', 1);
-
-      if (opts.json) {
-        const result = await getBookComments(id, 'hot', pageToOffset(page, limit), limit);
-        console.log(JSON.stringify(result, null, 2));
-        return;
-      }
-
-      await withPagination({
-        startPage: page,
-        pageSize: limit,
-        fetchPage: async (currentPage) => {
-          const start = pageToOffset(currentPage, limit);
-          const result = await withSpinner(
-            '正在获取热门短评...',
-            () => getBookComments(id, 'hot', start, limit),
-            true
-          );
-          return { ...result, hasMore: start + result.items.length < result.total };
-        },
-        renderPage: (items, currentPage, total) => {
-          const start = pageToOffset(currentPage, limit);
-          const { from, to } = getPageRange(currentPage, limit, items.length);
-          printListHeading(`💬 热门短评 · ${subjectLabel(id, title)}`, total, from, to);
-          printPosts(items, start);
-        }
-      });
-    }));
-
-  book
-    .command('reviews <query>')
-    .description('热门书评（ID、ISBN 或书名）')
-    .option('-p, --page <n>', '页码（从 1 开始）', '1')
-    .option('-n, --limit <n>', '每页数量', '20')
-    .option('--json', '以 JSON 输出')
-    .action(withErrorHandler((args) => ({
-      command: 'book reviews',
-      target: `书籍: ${String(args[0])}`,
-      suggestion: '可尝试：douban book reviews 三体 -n 5'
-    }), async (query, opts) => {
-      const { id, title } = await resolveSubject('book', query, Boolean(opts.json));
-      const limit = parsePositiveInt(opts.limit, '--limit', 20);
-      const page = parsePositiveInt(opts.page, '--page', 1);
-
-      if (opts.json) {
-        const result = await getBookReviews(id, pageToOffset(page, limit), limit);
-        console.log(JSON.stringify(result, null, 2));
-        return;
-      }
-
-      await withPagination({
-        startPage: page,
-        pageSize: limit,
-        fetchPage: async (currentPage) => {
-          const start = pageToOffset(currentPage, limit);
-          const result = await withSpinner('正在获取热门书评...', () => getBookReviews(id, start, limit), true);
-          return { ...result, hasMore: start + result.items.length < result.total };
-        },
-        renderPage: (items, currentPage, total) => {
-          const start = pageToOffset(currentPage, limit);
-          const { from, to } = getPageRange(currentPage, limit, items.length);
-          printListHeading(`📝 热门书评 · ${subjectLabel(id, title)}`, total, from, to);
-          printPosts(items, start);
-        }
-      });
-    }));
-
-  book
-    .command('notes <query>')
-    .description('读书笔记（ID、ISBN 或书名）')
-    .option('-p, --page <n>', '页码（从 1 开始）', '1')
-    .option('-n, --limit <n>', '每页数量', '20')
-    .option('--json', '以 JSON 输出')
-    .action(withErrorHandler((args) => ({
-      command: 'book notes',
-      target: `书籍: ${String(args[0])}`,
-      suggestion: '可尝试：douban book notes 三体 -n 5'
-    }), async (query, opts) => {
-      const { id, title } = await resolveSubject('book', query, Boolean(opts.json));
-      const limit = parsePositiveInt(opts.limit, '--limit', 20);
-      const page = parsePositiveInt(opts.page, '--page', 1);
-
-      if (opts.json) {
-        const result = await getBookNotes(id, pageToOffset(page, limit), limit);
-        console.log(JSON.stringify(result, null, 2));
-        return;
-      }
-
-      await withPagination({
-        startPage: page,
-        pageSize: limit,
-        fetchPage: async (currentPage) => {
-          const start = pageToOffset(currentPage, limit);
-          const result = await withSpinner('正在获取读书笔记...', () => getBookNotes(id, start, limit), true);
-          return { ...result, hasMore: start + result.items.length < result.total };
-        },
-        renderPage: (items, currentPage, total) => {
-          const start = pageToOffset(currentPage, limit);
-          const { from, to } = getPageRange(currentPage, limit, items.length);
-          printListHeading(`📒 读书笔记 · ${subjectLabel(id, title)}`, total, from, to);
-          if (items.length === 0) console.log('暂无内容');
-          items.forEach((item, index) => {
-            console.log(`${(start + index + 1).toString().padStart(2)}. ${item.user} · ${item.chapter}`);
-            console.log(`    ${item.content}`);
-            console.log(`    ${item.time}\n`);
-          });
-        }
-      });
-    }));
+  registerPosts(book, 'book');
 
   return book;
 }

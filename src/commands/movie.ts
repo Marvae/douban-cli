@@ -2,14 +2,12 @@ import { Command } from 'commander';
 import {
   GENRES,
   getComing,
-  getComments,
   getEpisode,
   getHot,
   getMovieDetail,
   getNowShowing,
   getRank,
   getRatingStats,
-  getReviews,
   getTop250
 } from '../api/movie.js';
 import { searchMovies } from '../api/search.js';
@@ -28,14 +26,12 @@ import {
   compactNumber,
   formatTrend,
   idColumn,
-  printListHeading,
-  printPosts,
   printRatingBars,
-  renderTable,
-  subjectLabel
+  renderTable
 } from '../ui/output.js';
 import { withPagination } from '../ui/pagination.js';
 import { resolveSubject } from './resolve.js';
+import { registerPosts } from './posts.js';
 
 const TV_TAGS = ['热门', '美剧', '英剧', '日剧', '韩剧', '国产剧', '综艺', '最新'] as const;
 
@@ -540,111 +536,5 @@ export function registerMovieCommands(program: Command): void {
       }
     }));
 
-  program
-    .command('comments <id-or-title>')
-    .helpGroup('电影:')
-    .description('热门短评（ID 或片名）')
-    .option('-p, --page <n>', '页码（从 1 开始）', '1')
-    .option('-n, --limit <n>', '返回数量', '20')
-    .option('--json', '以 JSON 输出')
-    .action(withErrorHandler((args) => ({
-      command: 'comments',
-      target: `ID: ${String(args[0] || '未指定')}`,
-      suggestion: '可尝试：douban comments 1292052'
-    }), async (movieId, opts) => {
-      const { id, title } = await resolveSubject('movie', movieId, Boolean(opts.json));
-      const limit = parsePositiveInt(opts.limit, '--limit', 20);
-      const page = parsePositiveInt(opts.page, '--page', 1);
-
-      if (opts.json) {
-        // JSON mode returns one page without an interactive prompt.
-        const start = pageToOffset(page, limit);
-        const { items, total } = await withSpinner(
-          '正在获取热门短评...',
-          () => getComments(id, 'hot', start, limit),
-          false
-        );
-        console.log(JSON.stringify({ items, total }, null, 2));
-        return;
-      }
-
-      await withPagination({
-        startPage: page,
-        pageSize: limit,
-        fetchPage: async (currentPage) => {
-          const start = pageToOffset(currentPage, limit);
-          const { items, total } = await withSpinner(
-            '正在获取热门短评...',
-            () => getComments(id, 'hot', start, limit),
-            true
-          );
-          return {
-            items,
-            total,
-            hasMore: start + items.length < total
-          };
-        },
-        renderPage: (items, currentPage, total) => {
-          const start = pageToOffset(currentPage, limit);
-          const { from, to } = getPageRange(currentPage, limit, items.length);
-
-          printListHeading(`💬 热门短评 · ${subjectLabel(id, title)}`, total, from, to);
-          printPosts(items, start);
-        }
-      });
-    }));
-
-  program
-    .command('reviews <id-or-title>')
-    .helpGroup('电影:')
-    .description('热门影评（ID 或片名）')
-    .option('-p, --page <n>', '页码（从 1 开始）', '1')
-    .option('-n, --limit <n>', '返回数量', '20')
-    .option('--json', '以 JSON 输出')
-    .action(withErrorHandler((args) => ({
-      command: 'reviews',
-      target: `ID: ${String(args[0] || '未指定')}`,
-      suggestion: '可尝试：douban reviews 1292052 --page 2'
-    }), async (movieId, opts) => {
-      const { id, title } = await resolveSubject('movie', movieId, Boolean(opts.json));
-      const limit = parsePositiveInt(opts.limit, '--limit', 20);
-      const page = parsePositiveInt(opts.page, '--page', 1);
-
-      if (opts.json) {
-        // JSON mode returns one page without an interactive prompt.
-        const start = pageToOffset(page, limit);
-        const { items, total } = await withSpinner(
-          '正在获取热门影评...',
-          () => getReviews(id, start, limit),
-          false
-        );
-        console.log(JSON.stringify({ items, total }, null, 2));
-        return;
-      }
-
-      await withPagination({
-        startPage: page,
-        pageSize: limit,
-        fetchPage: async (currentPage) => {
-          const start = pageToOffset(currentPage, limit);
-          const { items, total } = await withSpinner(
-            '正在获取热门影评...',
-            () => getReviews(id, start, limit),
-            true
-          );
-          return {
-            items,
-            total,
-            hasMore: start + items.length < total
-          };
-        },
-        renderPage: (items, currentPage, total) => {
-          const start = pageToOffset(currentPage, limit);
-          const { from, to } = getPageRange(currentPage, limit, items.length);
-
-          printListHeading(`📝 热门影评 · ${subjectLabel(id, title)}`, total, from, to);
-          printPosts(items, start);
-        }
-      });
-    }));
+  registerPosts(program, 'movie');
 }
