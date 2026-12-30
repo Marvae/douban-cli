@@ -28,12 +28,15 @@ export function registerLibraryCommand(program: Command): void {
       const limit = parsePositiveIntAtMost(opts.limit, '--limit', 15, 3000);
       const min = opts.minRating === undefined ? 0 : parsePositiveIntAtMost(opts.minRating, '--min-rating', 1, 5);
       if (opts.year !== undefined && !/^\d{4}$/.test(opts.year)) throw new CliArgumentError('--year 需要四位年份');
-      const { kind, brief, items, partial, exported_at, sync } = readLibrary(file);
+      const { kind, brief, items, partial, exported_at, sync, statuses: included } = readLibrary(file);
       if (kind === 'book' ? opts.watched || opts.doing : opts.read || opts.reading) {
         throw new CliArgumentError(kind === 'book' ? '书单请用 --read 或 --reading' : '片单请用 --watched 或 --doing');
       }
       if (brief && (opts.year || opts.comments)) throw new CliArgumentError('精简版没有标记日期和短评，请使用完整 JSON');
       const statuses = pickStatuses(kind, opts);
+      if (statuses.length === 1 && Array.isArray(included) && !included.includes(statuses[0])) {
+        throw new CliArgumentError(`这份文件没有导出“${STATUS_LABELS[kind][statuses[0]]}”，请换用包含该状态的备份`);
+      }
       const query = keyword?.trim().toLowerCase();
       const rows = items.filter(row => statuses.includes(row.status) && row.rating >= min
         && (!opts.year || row.date.startsWith(opts.year))

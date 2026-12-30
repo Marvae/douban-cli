@@ -6,6 +6,7 @@ import {
   type UserCollectionItem
 } from '../api/collection.js';
 import type { SubjectKind } from '../api/subject.js';
+import { checkExportTarget } from '../storage/library.js';
 import { secureAtomicWriteFile } from '../storage/secure-file.js';
 import { formatStars, STATUS_LABELS } from '../ui/output.js';
 import { withSpinner } from '../ui/spinner.js';
@@ -116,6 +117,7 @@ function serializeCollection(
       metadata: {
         kind,
         ...(brief ? { brief: true } : { userId }),
+        statuses: sections.map(section => section.status),
         exported_at: new Date().toISOString(),
         count: entries.length,
         partial: sections.some((section) => section.partial),
@@ -172,6 +174,7 @@ async function runExport(
   const partial = sections.some((section) => section.partial);
   const { dir, name, ext } = path.parse(outputPath);
   const destination = partial ? path.join(dir, `${name}.partial${ext}`) : outputPath;
+  checkExportTarget(destination, kind, userId);
   secureAtomicWriteFile(destination, serializeCollection(format, kind, userId, sections, Boolean(opts.brief)));
   if (partial) process.exitCode = 2;
 
@@ -265,7 +268,7 @@ function registerKind(parent: Command, kind: SubjectKind): void {
     .option('--json', '输出实际文件路径、条数和完整性，不改变文件格式')
     .option('-n, --limit <n>', `每种状态最多导出数量（上限 ${MAX_LIMIT}）`, String(DEFAULT_LIMIT))
     .option('--delay <seconds>', '分页请求间隔（秒）', '1')
-    .addHelpText('after', `\n备份：douban ${prefix}export -o ${kind === 'movie' ? 'movies' : 'books'}.json\n精简版：douban ${prefix}export USER_ID --anonymous --brief -o list.csv`)
+    .addHelpText('after', `\nJSON 导出不会覆盖同步档案或其他账号、类型的备份。\n备份：douban ${prefix}export -o ${kind === 'movie' ? 'movies' : 'books'}.json\n精简版：douban ${prefix}export USER_ID --anonymous --brief -o list.csv`)
     .action(withErrorHandler((args) => ({
       command: `${prefix}export`,
       ...(args[0] ? { target: `用户ID: ${String(args[0])}` } : {}),

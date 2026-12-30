@@ -7,10 +7,15 @@ const mocks = vi.hoisted(() => ({
   getOptionalSessionCookies: vi.fn(),
   getPage: vi.fn(),
   readConfig: vi.fn(),
+  lstatSync: vi.fn(),
+  readFileSync: vi.fn(),
   secureAtomicWriteFile: vi.fn(),
   sleep: vi.fn()
 }));
 
+vi.mock('node:fs', async original => ({
+  ...await original<typeof import('node:fs')>(), lstatSync: mocks.lstatSync, readFileSync: mocks.readFileSync
+}));
 vi.mock('../auth/index.js', () => ({
   ensureAuth: mocks.ensureAuth,
   getOptionalSessionCookies: mocks.getOptionalSessionCookies
@@ -111,6 +116,7 @@ describe('export', () => {
       partial: true, count: 1, path: path.resolve('books.partial.json')
     });
     expect(written()).not.toContain('alice');
+    expect(JSON.parse(written()).metadata.statuses).toEqual(['collect']);
     expect(process.exitCode).toBe(2);
   });
 
@@ -133,6 +139,16 @@ describe('export', () => {
     ]);
     expect(mocks.getPage).toHaveBeenCalledTimes(2);
     expect(vi.mocked(console.log).mock.calls.flat().join('\n')).toContain('结果不完整');
+  });
+
+  it.each([false, true])('never replaces a sync file at the actual export destination (partial: %s)', async partial => {
+    mocks.getPage.mockResolvedValueOnce(page([entry('1')], partial ? 1 : null));
+    mocks.lstatSync.mockReturnValueOnce({ isFile: () => true });
+    mocks.readFileSync.mockReturnValueOnce(JSON.stringify({ metadata: { kind: 'movie', userId: 'alice', sync: { version: 1 } }, items: [] }));
+    await run('export', '--watched', '-o', 'movies.json');
+    expect(mocks.readFileSync).toHaveBeenCalledWith(path.resolve(partial ? 'movies.partial.json' : 'movies.json'), 'utf8');
+    expect(mocks.secureAtomicWriteFile).not.toHaveBeenCalled();
+    expect(process.exitCode).toBe(1);
   });
 
   it('protects a book backup even when the API returns partial data without throwing', async () => {

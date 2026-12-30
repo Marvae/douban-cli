@@ -32,6 +32,8 @@ douban stats --year 2026          # 观影统计，读书用 book stats
 
 分享片单时，可以用 `douban export USER_ID --anonymous --brief -o movies.csv`。`--anonymous` 不使用登录态，只取匿名可见的记录，可能不全。`--brief` 从文件中省略用户 ID、短评和标记日期，仍保留作品名称、状态和个人评分。单用 `--brief` 不会排除私密条目。
 
+导出到已有的 `.json` 文件时，不会覆盖 `sync` 档案、同步进度或能识别出属于其他用户或类型的备份。同一账号的普通导出仍会覆盖原文件，导出不同范围时请用不同文件名。
+
 **只有退出码 `0` 才表示目标文件已更新。** 读取中断或条数被截断时，退出码为 `2`，结果另存为 `movies.partial.json` 等文件，原文件不动。退出码 `1` 表示失败。JSON 文件中可查 `metadata.partial` 和 `metadata.warnings`。
 
 ## 更新本地收藏
@@ -58,7 +60,7 @@ douban library movies.json --year 2025 --min-rating 4  # 2025 年标记、自己
 douban library books.json 科幻 --comments             # 搜标题和短评
 ```
 
-直接读 `export` 或 `sync` 的 JSON，不联网，不需要登录。电影和图书都用 `library`。默认只搜标题，短评需加 `--comments` 才会搜索和显示。精简版不含短评和标记日期。`--json` 返回匹配总数 `total` 和当前页，`hasMore` 为真时用 `--page` 翻页。来源文件不完整时仍可查，退出码为 `2`。
+直接读 `export` 或 `sync` 的 JSON，不联网，不需要登录。新导出的 JSON 用 `metadata.statuses` 记录导出范围。只导出了看过却查询想看时会报错；旧文件没有这个字段，查不到只表示文件里没有。电影和图书都用 `library`。默认只搜标题，短评需加 `--comments` 才会搜索和显示。精简版不含短评和标记日期。`--json` 返回匹配总数 `total` 和当前页，`hasMore` 为真时用 `--page` 翻页。来源文件不完整时仍可查，退出码为 `2`。
 
 ## 修改一条记录
 
