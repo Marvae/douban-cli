@@ -182,7 +182,7 @@ describe('stats', () => {
     await run('stats', '--year', '2026', '--json');
 
     const result = JSON.parse(String(vi.mocked(console.log).mock.calls[0]?.[0]));
-    expect(result).toMatchObject({ user: { id: 'alice' }, year: 2026, total: 2, avgScore: '3.00', metadata: { partial: false } });
+    expect(result).toMatchObject({ user: { id: 'alice' }, year: 2026, total: 2, rated: 1, unrated: 1, avgScore: '3.00', metadata: { partial: false } });
     expect(result.byMonth[9]).toBe(1);
     expect(mocks.getPage.mock.calls[0]?.[0]).toMatchObject({ kind: 'movie', status: 'collect', count: 1000, stopBefore: '2026-01-01' });
   });

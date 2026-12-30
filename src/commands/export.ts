@@ -186,7 +186,7 @@ async function runExport(
     : `✅ 已导出 ${count} 条（${breakdown}）到 ${destination}`);
 }
 
-function calcStats(items: UserCollectionItem[], year: number): { year: number; total: number; byMonth: number[]; avgScore: string } {
+function calcStats(items: UserCollectionItem[], year: number) {
   const inYear = items.filter((item) => item.date.startsWith(`${year}-`));
   const byMonth = new Array<number>(12).fill(0);
   for (const item of inYear) {
@@ -195,7 +195,7 @@ function calcStats(items: UserCollectionItem[], year: number): { year: number; t
   }
   const rated = inYear.filter((item) => item.rating > 0);
   const avgScore = rated.length > 0 ? (rated.reduce((sum, item) => sum + item.rating, 0) / rated.length).toFixed(2) : '-';
-  return { year, total: inYear.length, byMonth, avgScore };
+  return { year, total: inYear.length, rated: rated.length, unrated: inYear.length - rated.length, byMonth, avgScore };
 }
 
 async function runStats(kind: SubjectKind, opts: { year?: string; limit?: string; delay?: string; json?: boolean }): Promise<void> {
@@ -224,7 +224,7 @@ async function runStats(kind: SubjectKind, opts: { year?: string; limit?: string
   const { unit, stats } = NOUNS[kind];
   console.log(`\n📊 ${year} 年${stats}统计${metadata.partial ? '（结果可能不完整）' : ''}`);
   console.log(`${label}: ${stat.total} ${unit}`);
-  console.log(`平均分: ${stat.avgScore}`);
+  console.log(`已评分: ${stat.rated} ${unit} · 未评分: ${stat.unrated} ${unit} · 平均分: ${stat.avgScore}`);
   console.log('\n按月分布:');
   stat.byMonth.forEach((count, index) => {
     console.log(`${String(index + 1).padStart(2, '0')}月: ${count}`);
@@ -241,7 +241,7 @@ function registerKind(parent: Command, kind: SubjectKind): void {
   parent
     .command('stats')
     .helpGroup(group)
-    .description(`我某一年的${stats}统计`)
+    .description(`我某一年的${stats}统计（均分只计已评分的记录）`)
     .option('-y, --year <year>', '统计年份，默认今年')
     .option('-n, --limit <n>', `最多读取的${labels.collect}记录数（上限 ${MAX_LIMIT}）`, String(DEFAULT_LIMIT))
     .option('--delay <seconds>', '分页请求间隔（秒）', '1')
