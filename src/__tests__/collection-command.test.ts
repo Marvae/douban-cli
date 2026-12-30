@@ -126,8 +126,10 @@ describe('collection and config commands', () => {
       items: [], total: 0, nextStart: null, partial: false, warnings: []
     });
 
-    await createProgram().parseAsync(['node', 'douban', 'me', '--json']);
-
+    await createProgram().parseAsync(['node', 'douban', 'me', '--meta']);
+    expect(JSON.parse(String(vi.mocked(console.log).mock.calls.at(-1)?.[0]))).toMatchObject({
+      user: { id: 'alice' }, total: 0, nextStart: null, items: [], warnings: [], partial: false
+    });
     expect(authMocks.ensureAuth).not.toHaveBeenCalled();
     expect(apiMocks.getUserCollectionPage).toHaveBeenCalledWith({
       kind: 'movie', userId: 'alice', status: 'collect', start: 0, count: 15

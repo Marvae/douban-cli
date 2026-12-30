@@ -6,11 +6,10 @@ import {
   fetchJson,
   isRecord,
   normalizeTitle,
-  ResponseSchemaError,
-  type SessionReadOptions
+  ResponseSchemaError
 } from './common.js';
 import { parseBookDetailHtml, parseBookMediaList, type ParsedBookDetail } from './book-parsers.js';
-import { searchSubjects } from './search.js';
+import { searchSubjects, type SearchReadOptions } from './search.js';
 import {
   getSubjectComments,
   getSubjectRatingStats,
@@ -218,7 +217,7 @@ export async function searchBooks(
   keyword: string,
   start = 0,
   limit = 20,
-  options: SessionReadOptions = {}
+  options: SearchReadOptions = {}
 ): Promise<BookSearchItem[]> {
   const results = await searchSubjects('book', keyword, start, limit, options);
   return results.map((item) => ({

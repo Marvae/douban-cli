@@ -37,6 +37,10 @@ export interface SubjectSearchResult {
   url: string;
 }
 
+export interface SearchReadOptions extends SessionReadOptions {
+  page?: { total?: number; nextStart?: number | null };
+}
+
 const PAGE_SIZE = 20;
 
 function parseSearchItem(kind: SubjectKind, item: unknown): SubjectSearchResult | null {
@@ -71,7 +75,7 @@ export async function searchSubjects(
   keyword: string,
   start = 0,
   limit = 20,
-  options: SessionReadOptions = {}
+  options: SearchReadOptions = {}
 ): Promise<SubjectSearchResult[]> {
   const query = keyword.trim();
   if (!query) throw new Error('搜索关键词不能为空');
@@ -97,18 +101,26 @@ export async function searchSubjects(
           throw new Error(`豆瓣未返回这个关键词的搜索结果：${cleanText(data.banned)}`);
         }
         if (cursor < data.total) throw new ResponseSchemaError('搜索结果页为空，但仍有未读取的条目', url);
+        if (options.page) options.page.total = data.total;
         break;
       }
 
-      // Validate the page before deduplication: repeated IDs are still valid hits.
-      const hits = data.items.map((item) => parseSearchItem(kind, item)).filter((hit) => hit !== null);
-      if (hits.length === 0) throw new ResponseSchemaError('搜索结果页未解析出预期条目', url);
-      for (const hit of hits) {
+      // The upstream cursor counts raw rows, including duplicates and other kinds.
+      let parsed = false;
+      let consumed = 0;
+      for (const row of data.items) {
+        consumed++;
+        const hit = parseSearchItem(kind, row);
+        if (!hit) continue;
+        parsed = true;
         if (seen.has(hit.id)) continue;
         seen.add(hit.id);
         results.push(hit);
+        if (results.length === limit) break;
       }
-      cursor += data.items.length;
+      if (!parsed) throw new ResponseSchemaError('搜索结果页未解析出预期条目', url);
+      cursor += consumed;
+      if (options.page) options.page.total = data.total;
       if (cursor >= data.total) break;
     } catch (error) {
       if (results.length === 0) throw error;
@@ -116,14 +128,15 @@ export async function searchSubjects(
       break;
     }
   }
-  return results.slice(0, limit);
+  if (options.page) options.page.nextStart = cursor < (options.page.total ?? 0) ? cursor : null;
+  return results;
 }
 
 export async function searchMovies(
   keyword: string,
   start = 0,
   limit = 20,
-  options: SessionReadOptions = {}
+  options: SearchReadOptions = {}
 ): Promise<SearchItem[]> {
   const results = await searchSubjects('movie', keyword, start, limit, options);
   return results.map((item) => ({

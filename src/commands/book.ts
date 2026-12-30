@@ -1,4 +1,4 @@
-import { Command } from 'commander';
+import { Command, Option } from 'commander';
 import {
   BOOK_CHART_CATEGORIES,
   BOOK_LATEST_CATEGORIES,
@@ -150,6 +150,7 @@ export function registerBookCommands(program: Command): Command {
   book
     .command('search <keyword>')
     .description('搜索图书（书名、作者或 ISBN，已登录时复用本地登录态）')
+    .addOption(new Option('--meta', 'JSON 附查询范围和完整性').implies({ json: true }))
     .option('-s, --start <n>', '起始偏移', '0')
     .option('-n, --limit <n>', '返回数量', '20')
     .option('--json', '以 JSON 输出')
@@ -163,14 +164,15 @@ export function registerBookCommands(program: Command): Command {
       const limit = parsePositiveInt(opts.limit, '--limit', 20);
       const warnings: string[] = [];
       const cookies = await getOptionalSessionCookies();
+      const page = {};
       const items = await withSpinner(
         `正在搜索书籍“${keyword}”...`,
-        () => searchBooks(keyword, start, limit, { cookies, warnings }),
+        () => searchBooks(keyword, start, limit, { cookies, warnings, page }),
         !opts.json
       );
       printWarnings(warnings);
 
-      if (opts.json) console.log(JSON.stringify(items, null, 2));
+      if (opts.json) console.log(JSON.stringify(opts.meta ? { items, start, limit, ...page, partial: warnings.length > 0, warnings } : items, null, 2));
       else renderBookList(items, `🔍 搜索书籍 · ${keyword}`, start);
     }));
 

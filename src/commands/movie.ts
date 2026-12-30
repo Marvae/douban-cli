@@ -1,4 +1,4 @@
-import { Command } from 'commander';
+import { Command, Option } from 'commander';
 import {
   GENRES,
   getComing,
@@ -375,6 +375,7 @@ export function registerMovieCommands(program: Command): void {
     .command('search <keyword>')
     .helpGroup('电影:')
     .description('搜索电影和剧集（关键词不能为空，已登录时复用本地登录态）')
+    .addOption(new Option('--meta', 'JSON 附查询范围和完整性').implies({ json: true }))
     .option('-s, --start <n>', '起始偏移', '0')
     .option('-n, --limit <n>', '返回数量', '20')
     .option('--json', '以 JSON 输出')
@@ -388,15 +389,16 @@ export function registerMovieCommands(program: Command): void {
       const limit = parsePositiveInt(opts.limit, '--limit', 20);
       const warnings: string[] = [];
       const cookies = await getOptionalSessionCookies();
+      const page = {};
       const items = await withSpinner(
         `正在搜索“${keyword}”...`,
-        () => searchMovies(keyword, start, limit, { cookies, warnings }),
+        () => searchMovies(keyword, start, limit, { cookies, warnings, page }),
         !opts.json
       );
       printWarnings(warnings);
 
       if (opts.json) {
-        console.log(JSON.stringify(items, null, 2));
+        console.log(JSON.stringify(opts.meta ? { items, start, limit, ...page, partial: warnings.length > 0, warnings } : items, null, 2));
       } else {
         console.log(`\n🔍 搜索: ${keyword}\n`);
         if (items.length === 0) {

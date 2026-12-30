@@ -1,14 +1,19 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { tmpdir } from 'node:os';
+import { randomUUID } from 'node:crypto';
 import { dirname, resolve } from 'node:path';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const cli = resolve(root, 'dist/index.js');
+// Even the welcome screen can read the saved account or migrate a legacy file.
+const home = resolve(tmpdir(), `douban-smoke-${randomUUID()}`);
 
 function run(...args) {
   const result = spawnSync(process.execPath, [cli, ...args], {
     cwd: root,
+    env: { ...process.env, HOME: home, USERPROFILE: home, DOUBAN_CLI_HOME: home },
     encoding: 'utf8'
   });
   assert.equal(result.error, undefined);
@@ -152,7 +157,7 @@ assert.equal(missingArgumentJson.stdout, '');
 const missingPayload = JSON.parse(missingArgumentJson.stderr);
 assert.equal(missingPayload.ok, false);
 assert.equal(missingPayload.error.code, 'INVALID_ARGUMENT');
-assert.equal(missingPayload.error.command, 'douban');
+assert.equal(missingPayload.error.command, 'search');
 
 const invalidEnumJson = run('rank', '不存在', '--json');
 assert.equal(invalidEnumJson.status, 1);

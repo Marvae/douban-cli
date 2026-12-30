@@ -75,8 +75,18 @@ describe('search', () => {
       .mockResolvedValueOnce(searchResponse(hitsFrom(0, 1), 2))
       .mockResolvedValueOnce(Response.json(data)));
     const warnings: string[] = [];
-    await expect(searchMovies('测试', 0, 2, { warnings })).resolves.toMatchObject([{ id: '1' }]);
+    const page = {};
+    await expect(searchMovies('测试', 0, 2, { warnings, page })).resolves.toMatchObject([{ id: '1' }]);
+    expect(page).toEqual({ total: 2, nextStart: 1 });
     expect(warnings).toEqual([expect.stringContaining('结果可能不完整')]);
+  });
+
+  it('advances the raw cursor over duplicates without skipping the rest of the page', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => searchResponse([...hitsFrom(0, 1), ...hitsFrom(0, 4)])));
+    const page = {};
+    const results = await searchMovies('测试', 0, 2, { page });
+    expect(results.map(hit => hit.id)).toEqual(['1', '2']);
+    expect(page).toEqual({ total: 5, nextStart: 3 });
   });
 
   it('maps book results to book list items', async () => {

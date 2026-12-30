@@ -221,7 +221,7 @@ function classifyError(error: unknown, message: string): CliErrorCode {
 }
 
 function isJsonOutputRequested(argv: readonly string[] = process.argv.slice(2)): boolean {
-  return argv.includes('--json');
+  return argv.includes('--json') || argv.includes('--meta');
 }
 
 /** The next step depends on what failed; a command's own example only helps with argument mistakes. */
@@ -317,6 +317,7 @@ export function handleProgramError(error: unknown): void {
       ? (path.length > 1 ? `查书请用：douban book info ${word}` : `查电影：douban movie ${word}；查书：douban book info ${word}`)
       : `运行 ${parent} --help 查看可用命令`;
   }
-  printCliError(error, { command: 'douban', suggestion });
+  const known = isCommanderError(error) && error.code !== 'commander.unknownCommand';
+  printCliError(error, { command: known && path.length ? path.join(' ') : 'douban', suggestion });
   process.exitCode = 1;
 }

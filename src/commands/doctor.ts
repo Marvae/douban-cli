@@ -37,7 +37,7 @@ async function probe(name: string, run: () => Promise<string>): Promise<Check> {
   }
 }
 
-async function runDoctor(online: boolean): Promise<Check[]> {
+async function runDoctor(online: boolean) {
   const checks: Check[] = [];
   const [major, minor] = process.versions.node.split('.').map(Number);
   const nodeOk = major > MIN_NODE[0] || (major === MIN_NODE[0] && minor >= MIN_NODE[1]);
@@ -57,6 +57,7 @@ async function runDoctor(online: boolean): Promise<Check[]> {
     checks.push({ name: '登录态', status: left > 3 ? 'ok' : 'warn', detail: `${who}，来源 ${session.source}，${left > 0 ? `${left} 天后过期` : '已过期'}${left > 3 ? '' : '，请重新运行 douban login'}` });
   }
 
+  const auth: { cached: boolean; verified: boolean | null } = { cached: Boolean(session), verified: null };
   if (online) {
     checks.push(await probe('公开接口', async () => `正在热映 ${(await getNowShowing(1)).length > 0 ? '可读取' : '为空'}`));
     checks.push(await probe(session ? '搜索（复用登录态）' : '搜索（匿名）', async () => {
@@ -65,12 +66,16 @@ async function runDoctor(online: boolean): Promise<Check[]> {
     }));
     if (session) {
       checks.push(await probe('登录验证', async () => {
-        const profile = await getCurrentUserProfile(session.cookies);
+        const profile = await getCurrentUserProfile(session.cookies).catch(error => {
+          if (error?.code === 'AUTH_REQUIRED') auth.verified = false;
+          throw error;
+        });
+        auth.verified = true;
         return `已登录为 ${profile.name} (${profile.id})`;
       }));
     }
   }
-  return checks;
+  return { checks, auth };
 }
 
 export function registerDoctorCommand(program: Command): void {
@@ -81,10 +86,10 @@ export function registerDoctorCommand(program: Command): void {
     .option('--online', '额外发送 2-3 个只读请求，检查公开接口、搜索限流和登录有效性')
     .option('--json', '以 JSON 输出')
     .action(withErrorHandler({ command: 'doctor' }, async (opts) => {
-      const checks = await runDoctor(Boolean(opts.online));
+      const { checks, auth } = await runDoctor(Boolean(opts.online));
       const ok = checks.every((check) => check.status !== 'fail');
       if (opts.json) {
-        console.log(JSON.stringify({ ok, checks }, null, 2));
+        console.log(JSON.stringify({ ok, auth, checks }, null, 2));
       } else {
         const icon: Record<CheckStatus, string> = { ok: '✓', warn: '⚠️', fail: '✗' };
         checks.forEach((check) => console.log(`${icon[check.status]} ${check.name}: ${check.detail}`));
