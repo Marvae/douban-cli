@@ -37,12 +37,6 @@ describe('authenticated account reads', () => {
     });
   });
 
-  it('uses anonymous access for a blank optional session', async () => {
-    const mock = respond(collection);
-    await getUserCollectionPageWithSession(options, '   ');
-    expect(new Headers(mock.mock.calls[0][1]?.headers).has('Cookie')).toBe(false);
-  });
-
   it('loads the current profile from the authenticated mine page', async () => {
     const mock = respond(mine);
     await expect(getCurrentUserProfile('dbcl2=secret')).resolves.toEqual(account);

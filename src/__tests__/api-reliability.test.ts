@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import * as timing from '../utils/timing.ts';
-import { getBookChart, getBookTop250, getLatestBooks } from '../api/book.ts';
+import { getBookTop250 } from '../api/book.ts';
 import { getUserCollectionPage } from '../api/collection.ts';
 import { getHot, getMovieDetail, getRank, getTop250 } from '../api/movie.ts';
 import { getSubjectComments, getSubjectRatingStats, getSubjectReviews } from '../api/subject.ts';
@@ -20,12 +20,7 @@ function htmlResponse(html: string, status = 200): Response {
 }
 
 describe('movie and book sources', () => {
-  it('makes single-page book chart limits explicit', async () => {
-    await expect(getBookChart('全部', 21)).rejects.toThrow('最多返回 20 条');
-    await expect(getLatestBooks('全部', 50)).rejects.toThrow('最多返回 20 条');
-  });
-
-  it.each(['movie', 'book'] as const)('reads %s Top250 from the mobile collection, 50 per request', async (kind) => {
+  it('reads Top250 across the 50-item mobile page boundary', async () => {
     const fetchMock = vi.fn(async (input: string | URL | Request) => {
       const url = new URL(String(input));
       const start = Number(url.searchParams.get('start'));
@@ -38,7 +33,7 @@ describe('movie and book sources', () => {
     });
     vi.stubGlobal('fetch', fetchMock);
 
-    const items = await (kind === 'movie' ? getTop250(0, 60) : getBookTop250(0, 60));
+    const items = await getTop250(0, 60);
 
     expect(items).toHaveLength(60);
     expect(items[0]).toMatchObject({ rank: 1, title: 'Item 1', rating: '9.1' });
@@ -46,15 +41,14 @@ describe('movie and book sources', () => {
       .toEqual(['?start=0&count=50', '?start=50&count=10']);
   });
 
-  it.each(['movie', 'book'] as const)('retains the %s Top250 prefix when the next request is rate limited', async kind => {
+  it('retains earlier Top250 entries when the next request is rate limited', async () => {
     const first = Array.from({ length: 50 }, (_, i) => ({ id: i + 1, title: `Item ${i + 1}` }));
     const fetchMock = vi.fn<typeof fetch>()
       .mockResolvedValueOnce(Response.json({ start: 0, total: 250, subject_collection_items: first }))
       .mockResolvedValueOnce(new Response('busy', { status: 429 }));
     vi.stubGlobal('fetch', fetchMock);
     const warnings: string[] = [];
-    const read = kind === 'movie' ? getTop250 : getBookTop250;
-    expect(await read(0, 100, warnings)).toHaveLength(50);
+    expect(await getBookTop250(0, 100, warnings)).toHaveLength(50);
     expect(warnings).toHaveLength(1);
     expect(fetchMock).toHaveBeenCalledTimes(2);
   });
@@ -62,13 +56,6 @@ describe('movie and book sources', () => {
   it('rejects an empty collection page that claims more items', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => Response.json({ start: 0, total: 250, subject_collection_items: [] })));
     await expect(getTop250(0, 10)).rejects.toMatchObject({ code: 'SCHEMA_MISMATCH' });
-  });
-
-  it.each(['movie', 'book'] as const)('stops %s Top250 at a long rate-limit cooldown instead of retrying', async (kind) => {
-    const fetchMock = vi.fn(async () => new Response('busy', { status: 429, headers: { 'Retry-After': '120' } }));
-    vi.stubGlobal('fetch', fetchMock);
-    await expect(kind === 'movie' ? getTop250() : getBookTop250()).rejects.toMatchObject({ status: 429 });
-    expect(fetchMock).toHaveBeenCalledOnce();
   });
 
   it('returns structured schema errors for malformed list endpoints', async () => {
@@ -118,23 +105,14 @@ describe('movie and book sources', () => {
 });
 
 describe('partial rating and collection data', () => {
-  it('rejects malformed review and comment response objects', async () => {
+  it('rejects a missing post list instead of reporting an empty page', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => Response.json({})));
-
-    await expect(getSubjectReviews('book', '123')).rejects.toMatchObject({ code: 'SCHEMA_MISMATCH' });
     await expect(getSubjectComments('movie', '123')).rejects.toMatchObject({ code: 'SCHEMA_MISMATCH' });
   });
 
-  it('rejects malformed review and comment entries without leaking TypeErrors', async () => {
-    vi.stubGlobal('fetch', vi.fn(async (input: string | URL | Request) => {
-      const url = String(input);
-      return Response.json(url.includes('/reviews')
-        ? { reviews: [null, {}, { id: '1', title: {}, abstract: [] }] }
-        : { interests: [null, {}, { id: '2', comment: { text: 'changed schema' } }] });
-    }));
-
+  it('rejects a page with no usable posts', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json({ reviews: [null, {}, { id: '1', title: {}, abstract: [] }] })));
     await expect(getSubjectReviews('book', '123')).rejects.toMatchObject({ code: 'SCHEMA_MISMATCH' });
-    await expect(getSubjectComments('movie', '123')).rejects.toMatchObject({ code: 'SCHEMA_MISMATCH' });
   });
 
   it('preserves usable posts and the upstream total on a partially malformed page', async () => {

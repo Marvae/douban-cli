@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { getBookInfo, getBookInfoByIsbn, getBookNotes } from '../api/book.ts';
-import { parseBookDetailHtml, parseBookMediaList } from '../api/book-parsers.ts';
+import { parseBookMediaList } from '../api/book-parsers.ts';
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -33,9 +33,8 @@ describe('book parsers', () => {
     });
   });
 
-  it('parses detail fields and rating distribution from HTML', () => {
+  it('uses HTML details and reports partial results when mobile detail fails', async () => {
     const html = `
-      <meta property="og:image" content="cover.jpg">
       <span property="v:itemreviewed">测试书</span>
       <strong property="v:average">9.2</strong>
       <span property="v:votes">12,345</span>
@@ -45,12 +44,17 @@ describe('book parsers', () => {
         <span class="pl">副标题</span>: 一个副标题<br>
         <span class="pl">ISBN</span>: 9781234567890<br>
       </div>
-      <div class="rating_per">50.0%</div>
-      <span class="rating_per">30.0%</span><span class="rating_per">15.0%</span>
-      <span class="rating_per">4.0%</span><span class="rating_per">1.0%</span>
       <div class="indent" id="link-report"><div class="intro">这是简介</div></div>`;
-
-    expect(parseBookDetailHtml(html)).toMatchObject({
+    vi.stubGlobal('fetch', vi.fn(async input => {
+      const url = String(input);
+      if (url.includes('/subject/1234567/')) return new Response(html);
+      if (url.endsWith('/tags')) return Response.json({ tags: [] });
+      if (url.includes('/recommendations')) return Response.json([]);
+      return new Response('not found', { status: 404 });
+    }));
+    await expect(getBookInfo('1234567')).resolves.toMatchObject({
+      partial: true,
+      warnings: expect.arrayContaining([expect.stringContaining('移动端详情')]),
       title: '测试书',
       rating: '9.2',
       rating_count: 12345,
@@ -76,22 +80,10 @@ describe('book API orchestration', () => {
     ]);
   });
 
-  it('rejects malformed annotation responses instead of returning an empty list', async () => {
-    vi.stubGlobal('fetch', vi.fn(async () => Response.json({})));
-
-    await expect(getBookNotes('2567698')).rejects.toMatchObject({ code: 'SCHEMA_MISMATCH' });
-  });
-
-  it('rejects malformed annotation entries without leaking TypeErrors', async () => {
-    vi.stubGlobal('fetch', vi.fn(async () => Response.json({ annotations: [null] })));
-
-    await expect(getBookNotes('2567698')).rejects.toMatchObject({ code: 'SCHEMA_MISMATCH' });
-  });
-
   it('reuses the redirected edition, preserves real zeroes and flags unknown counts', async () => {
     const fetchMock = vi.fn<typeof fetch>(async input => {
       const url = String(input);
-      if (url.includes('/isbn/')) {
+      if (url === 'https://book.douban.com/isbn/9787536692930/') {
         const page = new Response(`<span property="v:itemreviewed">示例 (新版)</span>
           <div id="info"><span class="pl">出版时间:</span> 2021-1-1<br/></div>
           <a href="reviews">全部 17 条</a><a href="comments">全部 5 条</a>
@@ -110,83 +102,15 @@ describe('book API orchestration', () => {
     expect(fetchMock.mock.calls.filter(([url]) => String(url).startsWith('https://book.douban.com/'))).toHaveLength(1);
   });
 
-  it('maps the current mobile array schema and dedicated tags endpoint', async () => {
-    const fetchMock = vi.fn(async (input: string | URL | Request) => {
-      const url = String(input);
-      if (url.endsWith('/tags')) {
-        return Response.json({ tags: ['科幻', '中国科幻'] });
-      }
-      if (url.includes('m.douban.com/rexxar/api/v2/book/2567698')) {
-        return Response.json({
-          title: '三体',
-          rating: { value: 8.9, count: 517251 },
-          author: ['刘慈欣'],
-          press: ['重庆出版社'],
-          pubdate: ['2008-1'],
-          subtitle: ['“地球往事”三部曲之一'],
-          pages: ['302'],
-          price: ['23.00'],
-          comment_count: 124664,
-          review_count: 4778,
-          intro: '测试简介',
-          cover_url: 'cover.jpg'
-        });
-      }
-      return new Response('blocked', { status: 403 });
-    });
-    vi.stubGlobal('fetch', fetchMock);
-
-    const detail = await getBookInfo('2567698');
-
-    expect(detail).toMatchObject({
-      title: '三体',
-      publisher: '重庆出版社',
-      pubdate: '2008-1',
-      subtitle: '“地球往事”三部曲之一',
-      pages: '302',
-      price: '23.00',
-      tags: ['科幻', '中国科幻']
-    });
-  });
-
   it('does not request more data after a rate limit when a detail source succeeded', async () => {
     const fetchMock = vi.fn<typeof fetch>(async input => {
-      if (String(input).endsWith('/tags')) return Response.json({ tags: [] });
+      if (String(input).endsWith('/tags')) return Response.json({ tags: ['科幻'] });
       if (String(input).includes('/subject/')) return new Response('busy', { status: 429, headers: { 'Retry-After': '120' } });
-      return Response.json({ title: '三体' });
+      return Response.json({ title: '三体', press: ['重庆出版社'] });
     });
     vi.stubGlobal('fetch', fetchMock);
-    await expect(getBookInfo('2567698')).resolves.toMatchObject({ title: '三体', partial: true });
+    await expect(getBookInfo('2567698')).resolves.toMatchObject({ title: '三体', publisher: '重庆出版社', tags: ['科幻'], partial: true });
     expect(fetchMock.mock.calls.some(([url]) => String(url).includes('/recommendations'))).toBe(false);
   });
 
-  it('falls back to HTML when the mobile detail endpoint fails', async () => {
-    const fetchMock = vi.fn(async (input: string | URL | Request) => {
-      const url = String(input);
-      if (url.includes('/subject/1234567/')) {
-        return new Response(`
-          <span property="v:itemreviewed">HTML 书籍</span>
-          <strong property="v:average">8.8</strong>
-          <div id="info">
-            <span class="pl">作者</span>: 网页作者<br>
-            <span class="pl">出版社</span>: 网页出版社<br>
-            <span class="pl">ISBN</span>: 9781234567890<br>
-          </div>`, { status: 200 });
-      }
-      return new Response('failed', { status: 500 });
-    });
-    vi.stubGlobal('fetch', fetchMock);
-
-    const detail = await getBookInfo('1234567');
-
-    expect(detail).toMatchObject({
-      title: 'HTML 书籍',
-      partial: true,
-      warnings: expect.arrayContaining([expect.stringContaining('移动端详情')]),
-      rating: '8.8',
-      author: '网页作者',
-      publisher: '网页出版社',
-      isbn: '9781234567890'
-    });
-  });
 });

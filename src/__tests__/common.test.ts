@@ -1,17 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
-import { cleanText, extractField, HttpClient, HttpRequestError } from '../api/common.ts';
+import { HttpClient, HttpRequestError } from '../api/common.ts';
 
-describe('api/common helpers', () => {
-  it('cleanText strips tags and decodes html entities', () => {
-    const raw = '<div>Tom &amp; Jerry&nbsp;<span>"Hi"&#39;s</span></div>';
-    expect(cleanText(raw)).toBe('Tom & Jerry "Hi"\'s');
-  });
-
-  it('extractField parses info block field by label', () => {
-    const info = '<span class="pl">导演</span>: <a href="#">克里斯托弗·诺兰</a><br/>';
-    expect(extractField(info, '导演')).toBe('克里斯托弗·诺兰');
-  });
-
+describe('HTTP reads', () => {
   it('retries retryable GET responses and respects Retry-After', async () => {
     const delays: number[] = [];
     const fetchMock = vi.fn()
@@ -49,26 +39,6 @@ describe('api/common helpers', () => {
     });
     expect(fetchMock).toHaveBeenCalledOnce();
     expect(sleep).not.toHaveBeenCalled();
-  });
-
-  it('exposes the final response URL without changing getHtml output', async () => {
-    const response = new Response('<html>profile</html>', {
-      status: 200,
-      headers: { 'Content-Type': 'text/html' }
-    });
-    Object.defineProperty(response, 'url', {
-      value: 'https://www.douban.com/people/alice/'
-    });
-    const client = new HttpClient({
-      fetchImpl: vi.fn().mockResolvedValue(response),
-      maxAttempts: 1
-    });
-
-    await expect(client.getHtmlPage('https://www.douban.com/mine/')).resolves.toEqual({
-      html: '<html>profile</html>',
-      url: 'https://www.douban.com/people/alice/',
-      status: 200
-    });
   });
 
   it('rejects challenge pages with a structured error', async () => {

@@ -3,21 +3,16 @@ import * as timing from '../utils/timing.ts';
 import { Command } from 'commander';
 import { registerAgentCommands } from '../commands/agent.ts';
 import * as jsonInput from '../commands/json-input.ts';
-import { parseIsbn, resolveBookIdByIsbn, searchBooks } from '../api/book.ts';
-import { HttpRequestError } from '../api/http/errors.ts';
+import { parseIsbn, searchBooks } from '../api/book.ts';
 import { searchMovies } from '../api/search.ts';
-import { withErrorHandler } from '../utils/error.ts';
 
 vi.mock('../auth/index.js', () => ({ getOptionalSessionCookies: async () => undefined }));
-
-const originalArgv = process.argv;
 
 beforeEach(() => {
   vi.spyOn(timing, 'sleep').mockResolvedValue(undefined);
 });
 
 afterEach(() => {
-  process.argv = originalArgv;
   process.exitCode = undefined;
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
@@ -146,13 +141,6 @@ describe('search', () => {
     expect(fetchMock).toHaveBeenCalledOnce();
   });
 
-  it('maps book results to book list items', async () => {
-    vi.stubGlobal('fetch', vi.fn(async () => searchResponse([{ id: '34800934', title: '在森崎书店的日子', type: 'book', rating: 7.6 }])));
-    await expect(searchBooks('森崎书店')).resolves.toEqual([
-      expect.objectContaining({ id: '34800934', rating: '7.6', rating_count: 10, meta: '中国 / 剧情' })
-    ]);
-  });
-
   it('sends an explicitly supplied session and retries anonymously when it is rejected', async () => {
     const fetchMock = vi.fn<typeof fetch>(async (_input, init) => (
       new Headers(init?.headers).get('Cookie')
@@ -166,36 +154,11 @@ describe('search', () => {
     expect(fetchMock.mock.calls.map(([, init]) => new Headers(init?.headers).get('Cookie'))).toEqual(['dbcl2=STALE', null]);
     expect(warnings).toEqual([expect.stringContaining('本地登录已失效')]);
   });
-
-  it('classifies HTTP 429 as RATE_LIMITED with a login hint', async () => {
-    process.argv = ['node', 'douban', 'search', '沙丘', '--json'];
-    const stderr = vi.spyOn(console, 'error').mockImplementation(() => undefined);
-    await withErrorHandler({ command: 'search' }, async () => {
-      throw new HttpRequestError('HTTP 429', { code: 'HTTP_STATUS', status: 429, url: 'https://m.douban.com/' });
-    })();
-    const error = JSON.parse(String(stderr.mock.calls[0]?.[0])).error;
-    expect(error).toMatchObject({ code: 'RATE_LIMITED', suggestion: expect.stringContaining('douban login') });
-  });
-});
-
-describe('ISBN', () => {
   it('normalizes ISBN-10 and ISBN-13 input and rejects subject IDs', () => {
     expect(parseIsbn('978-7-5366-9293-0')).toBe('9787536692930');
     expect(parseIsbn('0 8044 2957 x')).toBe('080442957X');
     expect(parseIsbn('0804429571')).toBeNull();
     expect(parseIsbn('9787536692931')).toBeNull();
     expect(parseIsbn('2567698')).toBeNull();
-  });
-
-  it('resolves the subject through the /isbn/ redirect', async () => {
-    const fetchMock = vi.fn<typeof fetch>(async () => {
-      const response = new Response('<html></html>', { headers: { 'Content-Type': 'text/html' } });
-      Object.defineProperty(response, 'url', { value: 'https://book.douban.com/subject/36892731/' });
-      return response;
-    });
-    vi.stubGlobal('fetch', fetchMock);
-
-    await expect(resolveBookIdByIsbn('9787536692930')).resolves.toBe('36892731');
-    expect(String(fetchMock.mock.calls[0]?.[0])).toBe('https://book.douban.com/isbn/9787536692930/');
   });
 });

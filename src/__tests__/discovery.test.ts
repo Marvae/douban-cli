@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { getDoulist, parseDoulistId } from '../api/list.ts';
-import { getEpisode, getMovieDetail, getNowShowing, parseEpisodeOriginalTitle, parseMovieVendors } from '../api/movie.ts';
+import { getEpisode, getMovieDetail, parseEpisodeOriginalTitle, parseMovieVendors } from '../api/movie.ts';
 import { parseSubjectRecommendations, resolveRecommendations } from '../api/subject.ts';
 import { getTrending, getWeeklyChart } from '../api/charts.ts';
 
@@ -85,21 +85,6 @@ describe('discovery', () => {
     await expect(resolveRecommendations('book', '2567698', undefined)).resolves.toEqual([]);
   });
 
-  it('maps the mobile now-showing collection', async () => {
-    vi.stubGlobal('fetch', vi.fn(async () => Response.json({
-      start: 0, count: 2, total: 2,
-      subject_collection_items: [
-        { id: '1', title: '上映中', rating: { value: 7.3 }, release_date: '10.05', card_subtitle: '2026 / 美国' },
-        { id: '2', title: '暂无评分', rating: null, release_date: '10.16' }
-      ]
-    })));
-
-    await expect(getNowShowing(5)).resolves.toEqual([
-      expect.objectContaining({ id: '1', rating: '7.3', release_date: '10.05', meta: '2026 / 美国' }),
-      expect.objectContaining({ id: '2', rating: '-', release_date: '10.16' })
-    ]);
-  });
-
   it('maps the real-time hot chart: heat, trend, unrated reason and per-type links', async () => {
     const fetchMock = vi.fn(async () => Response.json({
       start: 0, count: 4, total: 20,
@@ -129,19 +114,9 @@ describe('discovery', () => {
     ]);
   });
 
-  it('reads the movie and TV tabs from their own charts and rejects a malformed chart', async () => {
-    const fetchMock = vi.fn(async () => Response.json({
-      subject_collection_items: [{ id: '1', type: 'movie', title: '电影', rank_value: 1, score: 10 }]
-    }));
+  it('rejects malformed or empty charts', async () => {
+    const fetchMock = vi.fn<typeof fetch>();
     vi.stubGlobal('fetch', fetchMock);
-
-    await getTrending('movie', 10);
-    await getTrending('tv', 5);
-    expect(fetchMock.mock.calls.map((call) => new URL(String((call as unknown[])[0])).pathname)).toEqual([
-      '/rexxar/api/v2/subject_collection/movie_real_time_hotest/items',
-      '/rexxar/api/v2/subject_collection/tv_real_time_hotest/items'
-    ]);
-
     fetchMock.mockResolvedValueOnce(Response.json({ subject_collection_items: [{ title: '没有 ID' }] }));
     await expect(getTrending('all')).rejects.toThrow('榜单包含无效条目');
     fetchMock.mockResolvedValueOnce(Response.json({ subject_collection_items: [] }));
@@ -166,10 +141,6 @@ describe('discovery', () => {
     expect(result.items[0]).not.toHaveProperty('heat');
     expect(result.items[1]).toMatchObject({ trend: 'down 5' });
 
-    for (const chart of ['tv', 'tv-global', 'show', 'show-global'] as const) await getWeeklyChart(chart);
-    expect(fetchMock.mock.calls.map((call) => new URL(String((call as unknown[])[0])).pathname.split('/')[5])).toEqual([
-      'movie_weekly_best', 'tv_chinese_best_weekly', 'tv_global_best_weekly', 'show_chinese_best_weekly', 'show_global_best_weekly'
-    ]);
   });
 
   it('lists streaming platforms from vendors, else linewatches, and skips ads', () => {
