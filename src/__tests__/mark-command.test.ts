@@ -43,6 +43,7 @@ vi.mock('../ui/spinner.js', () => ({
 }));
 
 import { registerMarkCommands } from '../commands/mark.ts';
+import { HttpRequestError } from '../api/http/errors.ts';
 
 const originalArgv = process.argv;
 
@@ -315,6 +316,17 @@ describe('mark commands', () => {
       expect(mocks.editSubjectRecord).toHaveBeenCalledWith('movie', '123', {
         status: 'do', rating: 3, comment: '还在追', private: true
       }, 'dbcl2=x', expect.objectContaining({ dryRun: true }));
+    });
+
+    it('stops before writing when the title request is rate limited', async () => {
+      setUp();
+      mocks.getSubjectTitle.mockRejectedValueOnce(new HttpRequestError('busy', { code: 'HTTP_STATUS', status: 429, url: '' }));
+      await run(['mark', '--wish', '--file', batchFile('1000001\n1000002\n'), '--delay', '0']);
+      expect(mocks.editSubjectRecord).not.toHaveBeenCalled();
+      expect(mocks.getSubjectTitle).toHaveBeenCalledOnce();
+      expect(JSON.parse(vi.mocked(console.log).mock.calls[0][0])).toMatchObject([
+        { ok: false, code: 'RATE_LIMITED' }, { ok: false, attempted: false }
+      ]);
     });
 
     it('reads an optional comment from a rate batch file', async () => {

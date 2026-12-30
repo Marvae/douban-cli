@@ -10,6 +10,7 @@ import {
 } from '../api/record.js';
 import type { SubjectActionKind, SubjectInterest } from '../api/mutations.js';
 import { getSubjectTitle } from '../api/subject.js';
+import { HttpRequestError } from '../api/common.js';
 import { canPrompt } from '../ui/prompt.js';
 import { readEditFile, STATUS_KEYS } from './edit-file.js';
 import { describeRecord } from '../ui/record-editor.js';
@@ -96,9 +97,14 @@ function rejectMixedInput(opts: WriteOptions, hasInlineInput: boolean): void {
   if (opts.file && hasInlineInput) throw new CliArgumentError('--file 不能与单条模式参数同时使用');
 }
 
-/** Best-effort title lookup run alongside a write; a failure just omits the title. */
-function lookupTitle(kind: SubjectActionKind, id: string): Promise<string | undefined> {
-  return getSubjectTitle(kind, id).catch(() => undefined);
+/** Check for throttling before starting a write. A missing title alone is harmless. */
+async function lookupWriteTitle(kind: SubjectActionKind, id: string) {
+  try {
+    return await getSubjectTitle(kind, id);
+  } catch (error) {
+    if (error instanceof HttpRequestError && (error.status === 429 || error.code === 'CHALLENGE')) throw error;
+    return undefined;
+  }
 }
 
 function describeChange(change: RecordChange): string {
@@ -124,13 +130,13 @@ async function runWrites(items: WriteItem[], opts: WriteOptions, profile: KindPr
     const item = items[index];
     const name = 'id' in item.ref ? item.ref.id : `ISBN ${item.ref.isbn}`;
     try {
-      const [change, title] = await withSpinner(`正在处理 ${name}...`, async () => {
+      const { change, title } = await withSpinner(`正在处理 ${name}...`, async () => {
         const id = await resolveSubjectId(item.ref);
-        return Promise.all([
-          operation === 'remove' ? removeSubjectRecord(profile.kind, id, auth.cookies, options)
-            : editSubjectRecord(profile.kind, id, operation === 'comment' ? before => commentPatch(before, item.patch) : item.patch, auth.cookies, options),
-          item.title ? Promise.resolve(item.title) : lookupTitle(profile.kind, id)
-        ]);
+        const title = item.title ?? await lookupWriteTitle(profile.kind, id);
+        const change = operation === 'remove'
+          ? await removeSubjectRecord(profile.kind, id, auth.cookies, options)
+          : await editSubjectRecord(profile.kind, id, operation === 'comment' ? before => commentPatch(before, item.patch) : item.patch, auth.cookies, options);
+        return { change, title };
       }, !opts.json);
       results.push({ ...item.ref, id: change.after.id, title, ok: true, ...change });
       if (!opts.json) console.log(`✓ ${subjectLabel(change.after.id, title)} ${describeChange(change)}`);
@@ -308,7 +314,7 @@ function registerKindCommands(parent: Command, profile: KindProfile): void {
       const auth = await withSpinner('正在检查登录状态...', () => ensureAuth(), !opts.json);
       const [record, title] = await withSpinner('正在读取记录...', () => Promise.all([
         getSubjectRecord(kind, target.id, auth.cookies),
-        target.title ? Promise.resolve(target.title) : lookupTitle(kind, target.id)
+        target.title ?? getSubjectTitle(kind, target.id).catch(() => undefined)
       ]), !opts.json);
       if (opts.json) {
         console.log(JSON.stringify({ ...(title ? { title } : {}), ...record }, null, 2));
