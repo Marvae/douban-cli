@@ -24,7 +24,6 @@ export interface UserCollectionPageOptions {
   pageDelayMs?: number;
   /** Stop paging after crossing this ISO date in the newest-first feed. */
   stopBefore?: string;
-  /** Called with the number of items read so far after each upstream page. */
   onProgress?: (fetched: number) => void;
 }
 
@@ -38,393 +37,253 @@ export interface UserCollectionPage {
   interrupted?: true;
 }
 
-interface ParsedCollectionPage {
-  items: UserCollectionItem[];
-  total?: number;
-  expectedCount?: number;
-  nextStart: number | null;
-}
-
-const UPSTREAM_COLLECTION_PAGE_SIZE = 15;
-// 200 upstream pages of 15: the most one read may request.
+const PAGE_SIZE = 15;
 const MAX_COLLECTION_COUNT = 3000;
 
-function normalizeRatingClass(block: string): number {
-  const match = block.match(/rating(\d)-t/);
-  if (!match) return 0;
-  const score = Number(match[1]);
-  return Number.isFinite(score) ? score : 0;
+function attribute(name: string) {
+  const pattern = new RegExp(`\\s${name}\\s*=["']([^"']*)["']`, 'i');
+  return (tag: string) => cleanText(tag.match(pattern)?.[1]);
 }
 
-function parseDate(text: string): string {
-  return text.match(/(\d{4}-\d{2}-\d{2})/)?.[1] || '';
-}
+const className = attribute('class');
+const href = attribute('href');
+const linkTitle = attribute('title');
+const imageAlt = attribute('alt');
+const imageSources = ['data-origin', 'data-src', 'src'].map(attribute);
 
-function readAttribute(tag: string, name: string): string {
-  const match = tag.match(new RegExp(`\\s${name}\\s*=["']([^"']*)["']`, 'i'));
-  return match?.[1] ? cleanText(match[1]) : '';
-}
-
-function hasClassToken(openingTag: string, className: string): boolean {
-  return readAttribute(openingTag, 'class').split(/\s+/).includes(className);
-}
-
-interface HtmlElementBlock {
-  html: string;
-  end: number;
-}
-
-function readElementBlock(html: string, start: number, tagName: string): HtmlElementBlock | null {
-  const tagRegex = new RegExp(`<\\/?${tagName}\\b[^>]*>`, 'gi');
-  tagRegex.lastIndex = start;
+/** Find the matching close tag, accounting for nested divs and list items. */
+function elementAt(html: string, start: number, tag: string): string | undefined {
+  const tags = new RegExp(`<\\/?${tag}\\b[^>]*>`, 'gi');
+  tags.lastIndex = start;
   let depth = 0;
-  let tagMatch: RegExpExecArray | null;
+  let match;
+  while ((match = tags.exec(html))) {
+    if (match[0].startsWith('</')) {
+      if (--depth === 0) return html.slice(start, tags.lastIndex);
+    } else if (!/\/\s*>$/.test(match[0])) depth++;
+    if (!depth) return;
+  }
+  return;
+}
 
-  while ((tagMatch = tagRegex.exec(html)) !== null) {
-    if (depth === 0 && tagMatch.index !== start) return null;
-    const tag = tagMatch[0];
-    if (/^<\//.test(tag)) {
-      depth -= 1;
-      if (depth === 0) {
-        return { html: html.slice(start, tagRegex.lastIndex), end: tagRegex.lastIndex };
+function* itemBlocks(html: string) {
+  const tags = /<(li|div)\b[^>]*>/gi;
+  let match;
+  while ((match = tags.exec(html))) {
+    if (!/(?:^| )(?:item|subject-item)(?: |$)/.test(className(match[0]))) continue;
+    const block = elementAt(html, match.index, match[1]);
+    if (!block) continue;
+    tags.lastIndex = match.index + block.length;
+    yield block;
+  }
+}
+
+/** Cover and title often come from separate anchors. Don't borrow either from a related work. */
+function parseSubject(block: string, base: URL) {
+  let subject: { id: string; url: string } | undefined;
+  let fallback = '';
+  let title = '';
+  let cover = '';
+  for (const [, tag, body] of block.matchAll(/(<a\b[^>]*>)([\s\S]*?)<\/a>/gi)) {
+    const url = URL.parse(href(tag), base);
+    if (!url || url.hostname !== base.hostname) continue;
+    const id = url.pathname.match(/^\/subject\/(\d+)/)?.[1];
+    if (!id || (subject && id !== subject.id)) continue;
+    const image = body.match(/<img\b[^>]*>/i)?.[0] || '';
+    if (!subject) {
+      subject = { id, url: url.href };
+      fallback = linkTitle(tag) || imageAlt(image);
+    }
+    title ||= cleanText(body.match(/<em\b[^>]*>([\s\S]*?)<\/em>/i)?.[1] || body);
+    if (image && !cover) {
+      for (const read of imageSources) {
+        cover = read(image);
+        if (cover) break;
       }
-    } else if (!/\/\s*>$/.test(tag)) {
-      depth += 1;
+    }
+    if (title && cover) break;
+  }
+  title ||= fallback;
+  return subject && title ? { ...subject, title, cover } : undefined;
+}
+
+/** Index the relevant fields once. Book pages sometimes wrap an intro in a comment element. */
+function parseFields(block: string) {
+  const intros: string[] = [];
+  const comments: Array<{ tag: string; html: string }> = [];
+  const dates = new Map<string, string>();
+  for (const match of block.matchAll(/<(span|p|div|li|blockquote)\b[^>]*>/gi)) {
+    const classes = className(match[0]);
+    if (!/(?:^| )(?:date|intro|comment)(?: |$)/.test(classes)) continue;
+    const tag = match[1].toLowerCase();
+    const html = elementAt(block, match.index, tag);
+    if (!html) continue;
+    const tokens = classes.split(' ');
+    if (tokens.includes('intro') && tag !== 'blockquote') intros.push(html);
+    if (tokens.includes('comment')) comments.push({ tag, html });
+    if (tokens.includes('date') && !dates.get(tag)) dates.set(tag, cleanText(html));
+  }
+  const dateText = dates.get('span') || dates.get('div') || dates.get('p') || dates.get('li');
+  const date = dateText?.match(/\d{4}-\d{2}-\d{2}/)?.[0] ?? '';
+  const introTexts = intros.map(cleanText);
+  for (const tag of ['span', 'p', 'blockquote', 'div', 'li']) {
+    for (const comment of comments) {
+      if (comment.tag !== tag || intros.some(intro => comment.html.includes(intro))) continue;
+      const text = cleanText(comment.html).replace(/\s*\(\d+\s*有用\)\s*$/, '');
+      if (text && !introTexts.includes(text)) return { date, comment: text };
     }
   }
-
-  return null;
-}
-
-function findClassElementBlocks(html: string, className: string, tagName: string): string[] {
-  const blocks: string[] = [];
-  const openingTagRegex = new RegExp(`<${tagName}\\b[^>]*>`, 'gi');
-  let openingMatch: RegExpExecArray | null;
-
-  while ((openingMatch = openingTagRegex.exec(html)) !== null) {
-    if (!hasClassToken(openingMatch[0], className)) continue;
-    const element = readElementBlock(html, openingMatch.index, tagName);
-    if (element) blocks.push(element.html);
-  }
-
-  return blocks;
-}
-
-function findFirstClassText(html: string, className: string, tagNames: string[]): string {
-  for (const tagName of tagNames) {
-    for (const block of findClassElementBlocks(html, className, tagName)) {
-      const text = cleanText(block);
-      if (text) return text;
-    }
-  }
-  return '';
-}
-
-function extractCollectionItemBlocks(html: string): string[] {
-  const blocks: string[] = [];
-  const openingTagRegex = /<(li|div)\b[^>]*>/gi;
-  let openingMatch: RegExpExecArray | null;
-
-  while ((openingMatch = openingTagRegex.exec(html)) !== null) {
-    const openingTag = openingMatch[0];
-    if (!hasClassToken(openingTag, 'item') && !hasClassToken(openingTag, 'subject-item')) continue;
-    const tagName = openingMatch[1];
-    if (!tagName) continue;
-    const element = readElementBlock(html, openingMatch.index, tagName);
-    if (!element) continue;
-    blocks.push(element.html);
-    openingTagRegex.lastIndex = element.end;
-  }
-
-  return blocks;
-}
-
-interface SubjectLink {
-  id: string;
-  url: string;
-  visibleTitle: string;
-  linkTitle: string;
-  imageAlt: string;
-  cover: string;
-}
-
-function parseSubjectLinks(block: string, kind: CollectionKind): SubjectLink[] {
-  const base = collectionBase(kind);
-  const expectedHost = new URL(base).hostname;
-  const links: SubjectLink[] = [];
-  const anchorRegex = /<a\b[^>]*>[\s\S]*?<\/a>/gi;
-  let anchorMatch: RegExpExecArray | null;
-
-  while ((anchorMatch = anchorRegex.exec(block)) !== null) {
-    const anchor = anchorMatch[0];
-    const openingTag = anchor.match(/^<a\b[^>]*>/i)?.[0] || '';
-    const href = readAttribute(openingTag, 'href');
-    if (!href) continue;
-
-    let url: URL;
-    try {
-      url = new URL(href, base);
-    } catch {
-      continue;
-    }
-    if (url.hostname !== expectedHost) continue;
-    const id = url.pathname.match(/^\/subject\/(\d+)\/?/)?.[1];
-    if (!id) continue;
-
-    const body = anchor.slice(openingTag.length, -'</a>'.length);
-    const imageTag = body.match(/<img\b[^>]*>/i)?.[0] || '';
-    const emphasizedTitle = body.match(/<em\b[^>]*>([\s\S]*?)<\/em>/i)?.[1];
-    links.push({
-      id,
-      url: url.href,
-      visibleTitle: cleanText(emphasizedTitle || body),
-      linkTitle: readAttribute(openingTag, 'title'),
-      imageAlt: readAttribute(imageTag, 'alt'),
-      cover: readAttribute(imageTag, 'data-origin')
-        || readAttribute(imageTag, 'data-src')
-        || readAttribute(imageTag, 'src')
-    });
-  }
-
-  return links;
-}
-
-function parseCollectionComment(block: string): string {
-  const introTexts = ['span', 'p', 'div', 'li']
-    .flatMap((tagName) => findClassElementBlocks(block, 'intro', tagName))
-    .map((intro) => cleanText(intro))
-    .filter(Boolean);
-
-  for (const tagName of ['span', 'p', 'blockquote', 'div', 'li']) {
-    for (const commentBlock of findClassElementBlocks(block, 'comment', tagName)) {
-      if (['span', 'p', 'div', 'li'].some((introTag) => (
-        findClassElementBlocks(commentBlock, 'intro', introTag).length > 0
-      ))) continue;
-      const text = cleanText(commentBlock).replace(/\s*\(\d+\s*有用\)\s*$/, '');
-      if (text && !introTexts.includes(text)) return text;
-    }
-  }
-
-  return '';
-}
-
-function collectionBase(kind: CollectionKind): string {
-  return kind === 'book' ? BOOK_BASE : BASE;
+  return { date, comment: '' };
 }
 
 function parseCollectionNextStart(html: string, baseUrl: string): number | null {
-  const nextMatch = html.match(/<span[^>]*class=["'][^"']*\bnext\b[^"']*["'][^>]*>[\s\S]*?<a[^>]*href=["']([^"']+)["']/i)
+  const next = html.match(/<span[^>]*class=["'][^"']*\bnext\b[^"']*["'][^>]*>[\s\S]*?<a[^>]*href=["']([^"']+)["']/i)
     || html.match(/<link[^>]*rel=["']next["'][^>]*href=["']([^"']+)["']/i);
-  if (!nextMatch?.[1]) return null;
-
-  try {
-    const nextStart = Number(new URL(nextMatch[1].replace(/&amp;/g, '&'), baseUrl).searchParams.get('start'));
-    return Number.isInteger(nextStart) && nextStart >= 0 ? nextStart : null;
-  } catch {
-    return null;
-  }
+  if (!next) return null;
+  const url = URL.parse(next[1].replace(/&amp;/g, '&'), baseUrl);
+  if (!url) return null;
+  const start = Number(url.searchParams.get('start'));
+  return Number.isInteger(start) && start >= 0 ? start : null;
 }
 
-function parseCollectionTotal(html: string): { total?: number; expectedCount?: number } {
-  const subjectNum = html.match(/<span[^>]*class=["'][^"']*\bsubject-num\b[^"']*["'][^>]*>([\s\S]*?)<\/span>/i);
-  if (!subjectNum) return {};
-
-  const text = cleanText(subjectNum[1]).replace(/[，,]/g, '');
-  const totalMatch = text.match(/\/\s*(\d+)/);
-  const rangeMatch = text.match(/(\d+)\s*-\s*(\d+)/);
-  const total = totalMatch ? Number(totalMatch[1]) : undefined;
+function parseCollectionTotal(html: string) {
+  const label = html.match(/<span[^>]*class=["'][^"']*\bsubject-num\b[^"']*["'][^>]*>([\s\S]*?)<\/span>/i);
+  const text = cleanText(label?.[1]).replace(/[，,]/g, '');
+  const total = Number(text.match(/\/\s*(\d+)/)?.[1]);
+  const range = text.match(/(\d+)\s*-\s*(\d+)/);
   // Empty shelves can show "0-0 / 0", not a one-item inclusive range.
-  const expectedCount = rangeMatch && total !== 0 ? Math.max(0, Number(rangeMatch[2]) - Number(rangeMatch[1]) + 1) : undefined;
-  return {
-    total: Number.isInteger(total) && (total ?? -1) >= 0 ? total : undefined,
-    expectedCount: Number.isInteger(expectedCount) && (expectedCount ?? -1) >= 0 ? expectedCount : undefined
-  };
+  const size = range && total !== 0 ? Math.max(0, Number(range[2]) - Number(range[1]) + 1) : undefined;
+  return { total: Number.isInteger(total) ? total : undefined, expectedCount: Number.isInteger(size) ? size : undefined };
 }
 
-function parseUserCollectionPageHtml(
-  html: string,
-  kind: CollectionKind,
-  pageUrl: string
-): ParsedCollectionPage {
-  const base = collectionBase(kind);
+function parsePage(html: string, kind: CollectionKind, pageUrl: string) {
+  const root = new URL('/', pageUrl);
   const items: UserCollectionItem[] = [];
-  for (const block of extractCollectionItemBlocks(html)) {
-    const subjectLinks = parseSubjectLinks(block, kind);
-    const subject = subjectLinks[0];
+  for (const block of itemBlocks(html)) {
+    const subject = parseSubject(block, root);
     if (!subject) continue;
-    const matchingLinks = subjectLinks.filter((link) => link.id === subject.id);
-    const titleLink = matchingLinks.find((link) => link.visibleTitle) || subject;
-    const title = titleLink.visibleTitle || titleLink.linkTitle || titleLink.imageAlt;
-    if (!title) continue;
-
-    items.push({
-      kind,
-      id: subject.id,
-      title,
-      url: subject.url || `${base}/subject/${subject.id}/`,
-      rating: normalizeRatingClass(block),
-      date: parseDate(findFirstClassText(block, 'date', ['span', 'div', 'p', 'li'])),
-      comment: parseCollectionComment(block),
-      cover: matchingLinks.find((link) => link.cover)?.cover || ''
-    });
+    const rating = Number(block.match(/rating(\d)-t/)?.[1] ?? 0);
+    const { date, comment } = parseFields(block);
+    items.push({ kind, id: subject.id, title: subject.title, url: subject.url, rating, date, comment, cover: subject.cover });
   }
-
   const { total, expectedCount } = parseCollectionTotal(html);
-  const explicitlyEmpty = total === 0 || /还没有(?:看过|读过|想看|想读|在看|在读)|暂无记录|没有任何条目/.test(html);
-  if (items.length === 0 && !explicitlyEmpty) {
+  if (!items.length && total !== 0 && !/还没有(?:看过|读过|想看|想读|在看|在读)|暂无记录|没有任何条目/.test(html)) {
     throw new ResponseSchemaError('用户收藏页面未解析出条目，且页面未声明为空', pageUrl);
   }
-
   return {
-    items,
-    total: items.length ? total : total ?? 0,
-    expectedCount,
+    items, total: items.length ? total : total ?? 0, expectedCount,
     nextStart: parseCollectionNextStart(html, pageUrl)
   };
 }
 
-async function loadUserCollectionPage(
-  options: UserCollectionPageOptions,
-  cookies?: string
-): Promise<UserCollectionPage> {
+async function loadUserCollectionPage(options: UserCollectionPageOptions, cookies?: string): Promise<UserCollectionPage> {
+  const { kind, status, start = 0, count = PAGE_SIZE, pageDelayMs = PAGE_DELAY_MS } = options;
   const userId = options.userId.trim();
   if (!userId) throw new Error('用户 ID 不能为空');
-  const start = options.start ?? 0;
-  const count = options.count ?? 15;
-  const pageDelayMs = options.pageDelayMs ?? PAGE_DELAY_MS;
   if (!Number.isInteger(start) || start < 0) throw new Error('start 必须是非负整数');
   if (!Number.isInteger(count) || count <= 0 || count > MAX_COLLECTION_COUNT) {
     throw new Error(`count 必须是 1-${MAX_COLLECTION_COUNT} 的整数`);
   }
-  if (!Number.isFinite(pageDelayMs) || pageDelayMs < 0) {
-    throw new Error('pageDelayMs 必须是非负数字');
-  }
+  if (!Number.isFinite(pageDelayMs) || pageDelayMs < 0) throw new Error('pageDelayMs 必须是非负数字');
 
-  const base = collectionBase(options.kind);
-  const encodedUserId = encodeURIComponent(userId);
-  const results: UserCollectionItem[] = [];
+  const base = kind === 'book' ? BOOK_BASE : BASE;
+  const referer = `${base}/people/${encodeURIComponent(userId)}/${status}/`;
+  const headers = { Referer: referer, ...(cookies ? { Cookie: cookies } : {}) };
+  const items: UserCollectionItem[] = [];
   const seen = new Set<string>();
   const warnings: string[] = [];
   let total: number | undefined;
-  let cursor = start;
   let nextStart: number | null = start;
   let interrupted = false;
   let duplicates = 0;
-  const maxRequests = Math.ceil(count / UPSTREAM_COLLECTION_PAGE_SIZE) + 2;
+  const maxRequests = Math.ceil(count / PAGE_SIZE) + 2;
 
-  for (let requestNumber = 0; requestNumber < maxRequests && results.length < count && nextStart !== null; requestNumber += 1) {
-    if (requestNumber > 0 && pageDelayMs > 0) {
-      await sleep(Math.round(pageDelayMs));
-    }
-    const pageUrl = `${base}/people/${encodedUserId}/${options.status}/?start=${cursor}&sort=time&rating=all&filter=all&mode=grid`;
-    let page: ParsedCollectionPage;
+  for (let request = 0; request < maxRequests && items.length < count && nextStart !== null; request++) {
+    if (request && pageDelayMs) await sleep(Math.round(pageDelayMs));
+    const cursor = nextStart;
+    const url = `${referer}?start=${cursor}&sort=time&rating=all&filter=all&mode=grid`;
+    let page;
     try {
-      const html = await fetchHtml(pageUrl, {
-        Referer: `${base}/people/${encodedUserId}/${options.status}/`,
-        ...(cookies ? { Cookie: cookies } : {})
-      });
-      page = parseUserCollectionPageHtml(html, options.kind, pageUrl);
+      page = parsePage(await fetchHtml(url, headers), kind, url);
     } catch (error) {
-      if (results.length === 0) throw error;
+      if (!items.length) throw error;
       interrupted = true;
       warnings.push(`start=${cursor} 页面获取失败，已停止: ${error instanceof Error ? error.message : String(error)}`);
-      nextStart = cursor;
       break;
     }
 
-    if (page.total !== undefined) {
-      if (total !== undefined && page.total !== total) {
-        warnings.push(`start=${cursor} 收藏总数从 ${total} 变为 ${page.total}，分页期间可能有变动`);
-      }
-      total = page.total;
+    if (page.total !== undefined && total !== undefined && page.total !== total) {
+      warnings.push(`start=${cursor} 收藏总数从 ${total} 变为 ${page.total}，分页期间可能有变动`);
     }
+    total = page.total ?? total;
     if (page.expectedCount !== undefined && page.items.length < page.expectedCount) {
       warnings.push(`start=${cursor} 页面预计 ${page.expectedCount} 条，实际解析 ${page.items.length} 条`);
     }
 
-    let consumedFromPage = 0;
+    // Offsets count upstream rows, even when the same subject appeared on an earlier page.
+    let consumed = 0;
     for (const item of page.items) {
-      consumedFromPage += 1;
-      if (seen.has(item.id)) {
-        duplicates += 1;
-        continue;
+      if (items.length === count) break;
+      consumed++;
+      if (seen.has(item.id)) duplicates++;
+      else {
+        seen.add(item.id);
+        items.push(item);
       }
-      seen.add(item.id);
-      results.push(item);
-      if (results.length >= count) break;
     }
-    options.onProgress?.(results.length);
-
-    if (results.length >= count && consumedFromPage < page.items.length) {
-      nextStart = cursor + consumedFromPage;
+    options.onProgress?.(items.length);
+    if (consumed < page.items.length) {
+      nextStart = cursor + consumed;
       break;
     }
 
-    if (total !== undefined && cursor + (page.expectedCount ?? page.items.length) >= total) {
+    if (total !== undefined && cursor + (page.expectedCount ?? consumed) >= total) {
       nextStart = null;
       break;
     }
-    if (page.nextStart === null) {
-      if (total !== undefined && cursor + page.items.length < total) {
+    nextStart = page.nextStart;
+    if (nextStart === null) {
+      if (total !== undefined && cursor + consumed < total) {
         warnings.push(`start=${cursor} 页面缺少下一页链接`);
-        nextStart = cursor + page.items.length;
-      } else {
-        nextStart = null;
+        nextStart = cursor + consumed;
       }
       break;
     }
-    if (page.nextStart <= cursor) {
-      warnings.push(`start=${cursor} 页面返回了无效的下一页游标 ${page.nextStart}`);
+    if (nextStart <= cursor) {
+      warnings.push(`start=${cursor} 页面返回了无效的下一页游标 ${nextStart}`);
       nextStart = null;
       break;
     }
-
-    cursor = page.nextStart;
-    nextStart = cursor;
-    const lastDate = results.at(-1)?.date;
+    const lastDate = items.at(-1)?.date;
     if (options.stopBefore && lastDate && lastDate < options.stopBefore) break;
-    if (requestNumber + 1 === maxRequests && results.length < count) {
+    if (request + 1 === maxRequests && items.length < count) {
       warnings.push(`达到请求页数上限，下一页从 start=${nextStart} 继续`);
     }
   }
 
-  // Page ranges count upstream rows, not unique subjects. Overlapping or
-  // skipped pages can reach the last cursor without covering the whole range.
-  if (duplicates > 0) {
-    warnings.push(`收藏分页中有 ${duplicates} 条重复记录，去重后保留 ${results.length} 条，可能有遗漏`);
-  }
+  if (duplicates) warnings.push(`收藏分页中有 ${duplicates} 条重复记录，去重后保留 ${items.length} 条，可能有遗漏`);
   if (!warnings.length && total !== undefined && nextStart === null) {
     const expected = Math.min(count, Math.max(0, total - start));
-    if (results.length < expected) {
-      warnings.push(`start=${start} 预计读取 ${expected} 条收藏，实际只有 ${results.length} 条`);
-    }
+    if (items.length < expected) warnings.push(`start=${start} 预计读取 ${expected} 条收藏，实际只有 ${items.length} 条`);
   }
-  return {
-    items: results, total, nextStart, partial: warnings.length > 0, warnings,
-    ...(interrupted && { interrupted: true })
-  };
+  return { items, total, nextStart, partial: warnings.length > 0, warnings, ...(interrupted && { interrupted: true }) };
 }
 
 export function getUserCollectionPage(options: UserCollectionPageOptions): Promise<UserCollectionPage> {
   return loadUserCollectionPage(options);
 }
 
-/**
- * Read with an explicitly supplied session, retaining anonymous access when it
- * is absent or rejected.
- */
+/** Never silently replace a signed-in backup with public rows. */
 export async function getUserCollectionPageWithSession(
-  options: UserCollectionPageOptions,
-  cookies?: string
+  options: UserCollectionPageOptions, cookies?: string
 ): Promise<UserCollectionPage> {
-  const cookieHeader = cookies?.trim();
-  if (!cookieHeader) return getUserCollectionPage(options);
+  const header = cookies?.trim();
+  if (!header) return getUserCollectionPage(options);
   try {
-    return await loadUserCollectionPage(options, cookieHeader);
+    return await loadUserCollectionPage(options, header);
   } catch (error) {
     if (!(error instanceof HttpRequestError && error.code === 'AUTH_REQUIRED')) throw error;
     const page = await getUserCollectionPage(options);
-    // Anonymous results may omit private records from a signed-in backup.
     return { ...page, partial: true, warnings: [STALE_SESSION_WARNING, ...page.warnings] };
   }
 }
