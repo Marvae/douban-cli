@@ -17,8 +17,6 @@ import { Command } from 'commander';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 let tempHome = '';
-let originalHome: string | undefined;
-let originalCliHome: string | undefined;
 let originalExitCode: string | number | null | undefined;
 const originalStdinIsTty = Object.getOwnPropertyDescriptor(process.stdin, 'isTTY');
 
@@ -31,21 +29,15 @@ function legacyAuthCachePath(): string {
 }
 
 beforeEach(() => {
-  originalHome = process.env.HOME;
-  originalCliHome = process.env.DOUBAN_CLI_HOME;
   originalExitCode = process.exitCode;
   process.exitCode = undefined;
   tempHome = mkdtempSync(path.join(os.tmpdir(), 'douban-auth-'));
-  process.env.HOME = tempHome;
-  process.env.DOUBAN_CLI_HOME = path.join(tempHome, 'storage');
+  vi.stubEnv('HOME', tempHome);
+  vi.stubEnv('DOUBAN_CLI_HOME', path.join(tempHome, 'storage'));
   vi.resetModules();
 });
 
 afterEach(() => {
-  if (originalHome === undefined) delete process.env.HOME;
-  else process.env.HOME = originalHome;
-  if (originalCliHome === undefined) delete process.env.DOUBAN_CLI_HOME;
-  else process.env.DOUBAN_CLI_HOME = originalCliHome;
   process.exitCode = originalExitCode;
   vi.useRealTimers();
   vi.unstubAllGlobals();
@@ -62,6 +54,18 @@ afterEach(() => {
 
 function profileHtml(id: string, name: string): string {
   return `<title>${name}</title><a class="lnk-mine" href="https://www.douban.com/people/${id}/">${name}</a>`;
+}
+
+async function seedBrowserCache() {
+  const reader = vi.fn().mockResolvedValue({
+    cookies: [{ name: 'dbcl2', value: 'sample', source: { browser: 'chrome' } }],
+    warnings: []
+  });
+  const fetchMock = vi.fn().mockResolvedValue(new Response(profileHtml('alice', 'Alice')));
+  vi.stubGlobal('fetch', fetchMock);
+  const auth = await import('../auth/index.ts');
+  await auth.loginFromBrowserCookies({ browser: 'chrome' }, reader);
+  return { auth, fetchMock };
 }
 
 function cookieStdin(contents: string, isTTY = false): Readable & { isTTY?: boolean } {
@@ -509,44 +513,21 @@ describe('authentication safety', () => {
     });
   });
 
-  it('does not inspect or open a browser for non-interactive browser login', async () => {
+  it.each([
+    { tty: false, options: { open: true }, error: 'douban login 需要交互式终端' },
+    { tty: true, options: { browser: 'chrome' as const, profile: 'Profile 2', open: true }, error: '--open 无法保证打开指定浏览器 profile' }
+  ])('rejects $options before prompting or opening the browser (tty: $tty)', async ({ tty, options, error }) => {
     const spawnSyncMock = vi.fn();
     const question = vi.fn();
-    const close = vi.fn();
     const getCookies = vi.fn();
     vi.doMock('node:child_process', () => ({ spawnSync: spawnSyncMock }));
     vi.doMock('node:readline/promises', () => ({
-      default: { createInterface: () => ({ question, close }) }
+      default: { createInterface: () => ({ question, close: vi.fn() }) }
     }));
     vi.doMock('@steipete/sweet-cookie', () => ({ getCookies }));
-    Object.defineProperty(process.stdin, 'isTTY', { value: false, configurable: true });
+    Object.defineProperty(process.stdin, 'isTTY', { value: tty, configurable: true });
     const auth = await import('../auth/index.ts');
-
-    await expect(auth.loginWithBrowser({ open: true }))
-      .rejects.toThrow('douban login 需要交互式终端');
-
-    expect(spawnSyncMock).not.toHaveBeenCalled();
-    expect(question).not.toHaveBeenCalled();
-    expect(getCookies).not.toHaveBeenCalled();
-  });
-
-  it('rejects browser opening with an explicit profile before any side effects', async () => {
-    const spawnSyncMock = vi.fn().mockReturnValue({ status: 0 });
-    const question = vi.fn().mockResolvedValue('');
-    const close = vi.fn();
-    const getCookies = vi.fn();
-    vi.doMock('node:child_process', () => ({ spawnSync: spawnSyncMock }));
-    vi.doMock('node:readline/promises', () => ({
-      default: { createInterface: () => ({ question, close }) }
-    }));
-    vi.doMock('@steipete/sweet-cookie', () => ({ getCookies }));
-    const auth = await import('../auth/index.ts');
-
-    await expect(auth.loginWithBrowser({
-      browser: 'chrome',
-      profile: 'Profile 2',
-      open: true
-    })).rejects.toThrow('--open 无法保证打开指定浏览器 profile');
+    await expect(auth.loginWithBrowser(options)).rejects.toThrow(error);
 
     expect(spawnSyncMock).not.toHaveBeenCalled();
     expect(question).not.toHaveBeenCalled();
@@ -774,17 +755,7 @@ describe('authentication safety', () => {
   });
 
   it('blocks a cached session when the verified account identity changes', async () => {
-    const reader = vi.fn().mockResolvedValue({
-      cookies: [
-        { name: 'dbcl2', value: 'identity-secret', source: { browser: 'chrome' } },
-        { name: 'ck', value: 'identity-ck', source: { browser: 'chrome' } }
-      ],
-      warnings: []
-    });
-    const fetchMock = vi.fn().mockResolvedValue(new Response(profileHtml('alice', 'Alice'), { status: 200 }));
-    vi.stubGlobal('fetch', fetchMock);
-    const auth = await import('../auth/index.ts');
-    await auth.loginFromBrowserCookies({ browser: 'chrome' }, reader);
+    const { auth, fetchMock } = await seedBrowserCache();
 
     fetchMock.mockResolvedValue(new Response(profileHtml('bob', 'Bob'), { status: 200 }));
     await expect(auth.ensureAuth()).rejects.toThrow('登录账号校验失败');
@@ -792,16 +763,7 @@ describe('authentication safety', () => {
   });
 
   it('migrates a valid legacy cache without refreshing its updatedAt age', async () => {
-    const reader = vi.fn().mockResolvedValue({
-      cookies: [
-        { name: 'dbcl2', value: 'legacy-secret', source: { browser: 'chrome' } },
-        { name: 'ck', value: 'legacy-ck', source: { browser: 'chrome' } }
-      ],
-      warnings: []
-    });
-    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(profileHtml('alice', 'Alice'), { status: 200 })));
-    const auth = await import('../auth/index.ts');
-    await auth.loginFromBrowserCookies({ browser: 'chrome' }, reader);
+    const { auth } = await seedBrowserCache();
 
     renameSync(authCachePath(), legacyAuthCachePath());
     utimesSync(legacyAuthCachePath(), new Date('2000-01-01'), new Date('2000-01-01'));
@@ -814,13 +776,7 @@ describe('authentication safety', () => {
   });
 
   it('continues reading version 1 encrypted caches', async () => {
-    const reader = vi.fn().mockResolvedValue({
-      cookies: [{ name: 'dbcl2', value: 'legacy-schema-secret', source: { browser: 'chrome' } }],
-      warnings: []
-    });
-    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(profileHtml('alice', 'Alice'), { status: 200 })));
-    const auth = await import('../auth/index.ts');
-    await auth.loginFromBrowserCookies({ browser: 'chrome' }, reader);
+    const { auth } = await seedBrowserCache();
 
     const cachePayload = JSON.parse(readFileSync(authCachePath(), 'utf8')) as Record<string, unknown>;
     cachePayload.version = 1;
@@ -832,14 +788,8 @@ describe('authentication safety', () => {
   });
 
   it('keeps using the legacy cache when migration cannot create the new path', async () => {
-    const reader = vi.fn().mockResolvedValue({
-      cookies: [{ name: 'dbcl2', value: 'legacy-secret', source: { browser: 'chrome' } }],
-      warnings: []
-    });
-    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(profileHtml('alice', 'Alice'), { status: 200 })));
     const stderr = vi.spyOn(console, 'error').mockImplementation(() => undefined);
-    const auth = await import('../auth/index.ts');
-    await auth.loginFromBrowserCookies({ browser: 'chrome' }, reader);
+    const { auth } = await seedBrowserCache();
     renameSync(authCachePath(), legacyAuthCachePath());
 
     const blockedParent = path.join(tempHome, 'blocked-parent');
@@ -866,13 +816,7 @@ describe('authentication safety', () => {
   it('expires auth from updatedAt even when the cache mtime is fresh', async () => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date('2026-01-01T00:00:00.000Z'));
-    const reader = vi.fn().mockResolvedValue({
-      cookies: [{ name: 'dbcl2', value: 'old-secret', source: { browser: 'chrome' } }],
-      warnings: []
-    });
-    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(profileHtml('alice', 'Alice'), { status: 200 })));
-    const auth = await import('../auth/index.ts');
-    await auth.loginFromBrowserCookies({ browser: 'chrome' }, reader);
+    const { auth } = await seedBrowserCache();
 
     vi.setSystemTime(new Date('2026-02-01T00:00:01.000Z'));
     utimesSync(authCachePath(), new Date(), new Date());
@@ -884,13 +828,7 @@ describe('authentication safety', () => {
   it('rejects an updatedAt value beyond the allowed future clock skew', async () => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date('2026-01-01T00:10:01.000Z'));
-    const reader = vi.fn().mockResolvedValue({
-      cookies: [{ name: 'dbcl2', value: 'future-secret', source: { browser: 'chrome' } }],
-      warnings: []
-    });
-    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(profileHtml('alice', 'Alice'), { status: 200 })));
-    const auth = await import('../auth/index.ts');
-    await auth.loginFromBrowserCookies({ browser: 'chrome' }, reader);
+    const { auth } = await seedBrowserCache();
 
     vi.setSystemTime(new Date('2026-01-01T00:00:00.000Z'));
 

@@ -49,46 +49,14 @@ describe('utils/error', () => {
     expect(process.exitCode).toBe(1);
   });
 
-  it('classifies documented option bounds as invalid arguments', async () => {
-    process.argv = ['node', 'douban', 'book', 'chart', '--limit', '21', '--json'];
-    const stderr = vi.spyOn(console, 'error').mockImplementation(() => undefined);
-    const action = withErrorHandler({ command: 'book chart' }, async () => {
-      throw new Error('--limit 不能超过 20');
-    });
-
-    await action();
-
-    const payload = JSON.parse(String(stderr.mock.calls[0]?.[0]));
-    expect(payload.error.code).toBe('INVALID_ARGUMENT');
-  });
-
-  it('uses a structured invalid-argument code for sensitive input errors', async () => {
-    process.argv = ['node', 'douban', 'login', '--cookie-stdin', '--json'];
-    const stderr = vi.spyOn(console, 'error').mockImplementation(() => undefined);
-    const action = withErrorHandler({ command: 'login' }, async () => {
-      throw new CliArgumentError('Cookie 标准输入为空');
-    });
-
-    await action();
-
-    const payload = JSON.parse(String(stderr.mock.calls[0]?.[0]));
-    expect(payload.error.code).toBe('INVALID_ARGUMENT');
-  });
-
-  it('uses structured transport metadata instead of message matching', async () => {
-    process.argv = ['node', 'douban', 'movie', '123', '--json'];
-    const stderr = vi.spyOn(console, 'error').mockImplementation(() => undefined);
-    const action = withErrorHandler({ command: 'movie' }, async () => {
-      const error = new Error('request failed') as Error & { code: string; status: number };
-      error.code = 'HTTP_STATUS';
-      error.status = 404;
-      throw error;
-    });
-
-    await action();
-
-    const payload = JSON.parse(String(stderr.mock.calls[0]?.[0]));
-    expect(payload.error.code).toBe('NOT_FOUND');
+  it.each([
+    [new Error('--limit 不能超过 20'), 'INVALID_ARGUMENT'],
+    [new CliArgumentError('Cookie 标准输入为空'), 'INVALID_ARGUMENT'],
+    [Object.assign(new Error('request failed'), { code: 'HTTP_STATUS', status: 404 }), 'NOT_FOUND'],
+    [Object.assign(new Error('HTTP 403'), { code: 'HTTP_STATUS', status: 403 }), 'HTTP_ERROR'],
+    [new Error('未找到可验证的豆瓣登录态', { cause: new HttpRequestError('failed', { code: 'NETWORK', url: '' }) }), 'NETWORK_ERROR']
+  ] as const)('classifies %s as %s, preferring transport metadata', (error, expected) => {
+    expect(createErrorPayload(error, { command: 'test' }).error.code).toBe(expected);
   });
 
   it('exposes nested challenges without leaking response contents', () => {
@@ -96,38 +64,6 @@ describe('utils/error', () => {
     const { error } = createErrorPayload(new Error('failed', { cause }), { command: 'me' });
     expect(error).toMatchObject({ code: 'HTTP_ERROR', reason: 'CHALLENGE', httpStatus: 403 });
     expect(JSON.stringify(error)).not.toContain('private');
-  });
-
-  it('preserves structured transport metadata through an error cause', async () => {
-    process.argv = ['node', 'douban', 'login', '--cookie-stdin', '--json'];
-    const stderr = vi.spyOn(console, 'error').mockImplementation(() => undefined);
-    const action = withErrorHandler({ command: 'login' }, async () => {
-      const cause = new Error('Network request failed') as Error & { code: string };
-      cause.code = 'NETWORK';
-      throw new Error('未找到可验证的豆瓣登录态', { cause });
-    });
-
-    await action();
-
-    expect(stderr).toHaveBeenCalledOnce();
-    const payload = JSON.parse(String(stderr.mock.calls[0]?.[0]));
-    expect(payload.error.code).toBe('NETWORK_ERROR');
-  });
-
-  it('does not treat an endpoint-specific 403 as a missing login', async () => {
-    process.argv = ['node', 'douban', 'comments', '123', '--json'];
-    const stderr = vi.spyOn(console, 'error').mockImplementation(() => undefined);
-    const action = withErrorHandler({ command: 'comments' }, async () => {
-      const error = new Error('HTTP 403 for an endpoint-specific request') as Error & { code: string; status: number };
-      error.code = 'HTTP_STATUS';
-      error.status = 403;
-      throw error;
-    });
-
-    await action();
-
-    const payload = JSON.parse(String(stderr.mock.calls[0]?.[0]));
-    expect(payload.error.code).toBe('HTTP_ERROR');
   });
 
   it.each([
@@ -158,11 +94,7 @@ describe('utils/error', () => {
   ])('redacts $label echoed by Commander', ({ argv, message, expected }) => {
     process.argv = ['node', 'douban', ...argv];
     const stderr = vi.spyOn(console, 'error').mockImplementation(() => undefined);
-    const error = new Error(message) as Error & { code: string; exitCode: number };
-    error.code = 'commander.unknownOption';
-    error.exitCode = 1;
-
-    handleProgramError(error);
+    handleProgramError(Object.assign(new Error(message), { code: 'commander.unknownOption', exitCode: 1 }));
 
     const output = String(stderr.mock.calls[0]?.[0]);
     expect(JSON.parse(output).error.message).toContain(expected);
@@ -174,14 +106,7 @@ describe('utils/error', () => {
   it('preserves ordinary arguments that merely mention cookies', () => {
     process.argv = ['node', 'douban', 'search', 'cookie cookbook', '--json'];
     const stderr = vi.spyOn(console, 'error').mockImplementation(() => undefined);
-    const error = new Error('未找到条目: cookie cookbook') as Error & {
-      code: string;
-      exitCode: number;
-    };
-    error.code = 'commander.invalidArgument';
-    error.exitCode = 1;
-
-    handleProgramError(error);
+    handleProgramError(Object.assign(new Error('未找到条目: cookie cookbook'), { code: 'commander.invalidArgument', exitCode: 1 }));
 
     const payload = JSON.parse(String(stderr.mock.calls[0]?.[0]));
     expect(payload.error.message).toBe('未找到条目: cookie cookbook');

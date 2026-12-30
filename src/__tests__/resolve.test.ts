@@ -31,14 +31,9 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-function book(partial: { id: string; title: string; rating?: string; rating_count?: number; meta?: string }): {
-  id: string;
-  title: string;
-  rating: string;
-  rating_count: number;
-  meta: string;
-  url: string;
-} {
+type Hit = { id: string; title: string; rating?: string; rating_count?: number; meta?: string };
+
+function book(partial: Hit) {
   return {
     rating: '8.8',
     rating_count: 100,
@@ -54,24 +49,7 @@ const threeBody = [
   book({ id: '6414884', title: '三体', rating: '9.1', rating_count: 1000, meta: '刘慈欣 / 重庆出版社 / 2016' })
 ];
 
-function movie(partial: {
-  id: string;
-  title: string;
-  type?: 'movie' | 'tv';
-  year?: string;
-  rating?: string;
-  rating_count?: number;
-  meta?: string;
-}): {
-  id: string;
-  title: string;
-  type: 'movie' | 'tv';
-  year?: string;
-  rating: string;
-  rating_count: number;
-  meta: string;
-  url: string;
-} {
+function movie(partial: Hit & { type?: 'movie' | 'tv'; year?: string }) {
   return {
     type: 'movie',
     rating: '8.0',
