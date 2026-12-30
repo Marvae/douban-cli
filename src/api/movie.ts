@@ -10,12 +10,10 @@ import {
   type SessionReadOptions
 } from './common.js';
 import {
-  getSubjectRatingStats,
   listSubjectCollection,
   resolveRecommendations,
   subjectCover,
-  type SubjectRecommendation,
-  type SubjectRatingStats
+  type SubjectRecommendation
 } from './subject.js';
 import { debug } from '../utils/debug.js';
 
@@ -525,13 +523,4 @@ export async function getNowShowing(limit = 20): Promise<NowShowingItem[]> {
   return items.map(({ id, title, rating, release_date, meta, url, cover }) => (
     { id, title, rating, release_date: release_date ?? '-', meta, url, cover }
   ));
-}
-
-export type RatingStats = SubjectRatingStats;
-
-/**
- * Get movie rating statistics including distribution.
- */
-export async function getRatingStats(movieId: string): Promise<RatingStats> {
-  return getSubjectRatingStats('movie', movieId);
 }

@@ -134,7 +134,17 @@ describe('partial rating and collection data', () => {
     }));
 
     const stats = await getSubjectRatingStats('movie', '123');
-    expect(stats).toMatchObject({ value: 9.1, count: 100, stars: [0, 0, 0, 0, 0] });
+    expect(stats).toMatchObject({ value: 9.1, count: 100, stars: [0, 0, 0, 0, 0], partial: true, missing: 'distribution' });
+    expect(stats.warnings).toHaveLength(1);
+  });
+
+  it('keeps a valid distribution without claiming the score is zero when detail fails', async () => {
+    vi.stubGlobal('fetch', vi.fn(async input => String(input).includes('/rating?')
+      ? Response.json({ stats: [0, 0, 0, 0.25, 0.75], wish_count: 10 })
+      : Response.json({})));
+    await expect(getSubjectRatingStats('book', '123')).resolves.toMatchObject({
+      partial: true, missing: 'rating', stars: [0, 0, 0, 25, 75], wish_count: 10
+    });
   });
 
   it('parses movie collection totals and resumes inside an upstream page', async () => {

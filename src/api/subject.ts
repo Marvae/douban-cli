@@ -195,6 +195,9 @@ export interface SubjectRatingStats {
   done_count: number;
   doing_count: number;
   type_ranks: Array<{ type: string; rank: number }>;
+  partial?: true;
+  missing?: 'rating' | 'distribution';
+  warnings?: string[];
 }
 
 function normalizeSubjectId(value: string, kind: SubjectKind): string {
@@ -295,79 +298,46 @@ export async function getSubjectRatingStats(
 ): Promise<SubjectRatingStats> {
   const id = normalizeSubjectId(subjectId, kind);
 
-  interface RatingResponse {
-    stats: number[];
-    wish_count?: number;
-    done_count?: number;
-    doing_count?: number;
-    type_ranks?: Array<{ type: string; rank: number }>;
-  }
-
-  interface SubjectResponse {
-    rating?: { value?: number; count?: number };
-  }
-
-  const ratingUrl = `https://m.douban.com/rexxar/api/v2/${kind}/${id}/rating?for_mobile=1`;
-  const subjectUrl = `https://m.douban.com/rexxar/api/v2/${kind}/${id}?for_mobile=1`;
-  const [ratingResult, subjectResult] = await Promise.allSettled([
-    fetchJson<unknown>(ratingUrl, { Referer: mobileReferer(kind, id) }).then((data) => {
-      if (!isRecord(data) || !Array.isArray(data.stats)) {
-        throw new ResponseSchemaError('评分分布接口返回格式异常', ratingUrl);
+  const base = `https://m.douban.com/rexxar/api/v2/${kind}/${id}`;
+  const headers = { Referer: mobileReferer(kind, id) };
+  const [distribution, score] = await Promise.allSettled([
+    fetchJson<unknown>(`${base}/rating?for_mobile=1`, headers).then(data => {
+      if (!isRecord(data) || !Array.isArray(data.stats) || (data.stats.length !== 5 && data.stats.length !== 0)
+        || !data.stats.every(value => Number.isFinite(value) && value >= 0 && value <= 1)) {
+        throw new ResponseSchemaError('评分分布接口返回格式异常', `${base}/rating`);
       }
-      return data as unknown as RatingResponse;
+      const ranks = Array.isArray(data.type_ranks) ? data.type_ranks : [];
+      const values = data.stats;
+      return {
+        stars: Array.from({ length: 5 }, (_, i) => Math.round((values[i] ?? 0) * 1000) / 10),
+        wish_count: countOf(data.wish_count), done_count: countOf(data.done_count), doing_count: countOf(data.doing_count),
+        type_ranks: ranks.filter(isRecord).flatMap(({ type, rank }) =>
+          typeof type === 'string' && typeof rank === 'number' && Number.isFinite(rank) ? [{ type, rank }] : [])
+      };
     }),
-    fetchJson<unknown>(subjectUrl, { Referer: mobileReferer(kind, id) }).then((data) => {
-      if (!isRecord(data)) throw new ResponseSchemaError('详情评分接口返回格式异常', subjectUrl);
-      return data as SubjectResponse;
+    fetchJson<unknown>(`${base}?for_mobile=1`, headers).then(data => {
+      if (!isRecord(data) || (!isRecord(data.rating) && !data.title)) {
+        throw new ResponseSchemaError('详情评分接口返回格式异常', base);
+      }
+      const rating = isRecord(data.rating) ? data.rating : {};
+      return { value: typeof rating.value === 'number' && Number.isFinite(rating.value) ? rating.value : 0, count: countOf(rating.count) };
     })
   ]);
-
-  if (ratingResult.status === 'rejected' && subjectResult.status === 'rejected') {
-    throw new AggregateError(
-      [ratingResult.reason, subjectResult.reason],
-      `获取${kind === 'book' ? '书籍' : '电影'}评分统计失败`
-    );
-  }
-  if (ratingResult.status === 'rejected') {
-    debug('subject', `评分分布接口失败，保留详情评分: ${ratingResult.reason instanceof Error ? ratingResult.reason.message : String(ratingResult.reason)}`);
-  }
-  if (subjectResult.status === 'rejected') {
-    debug('subject', `详情评分接口失败，保留评分分布: ${subjectResult.reason instanceof Error ? subjectResult.reason.message : String(subjectResult.reason)}`);
+  if (distribution.status === 'rejected' && score.status === 'rejected') {
+    const errors = [distribution.reason, score.reason];
+    const cause = errors.find(error => error?.status === 429 || error?.code === 'CHALLENGE') ?? score.reason;
+    throw new AggregateError(errors, `获取${kind === 'book' ? '书籍' : '电影'}评分统计失败`, { cause });
   }
 
-  const ratingData: Partial<RatingResponse> = ratingResult.status === 'fulfilled' ? ratingResult.value : {};
-  const subjectData: SubjectResponse = subjectResult.status === 'fulfilled' ? subjectResult.value : {};
-  const rawStats = Array.isArray(ratingData.stats) ? ratingData.stats : [];
-  const stars = new Array<number>(5).fill(0).map((_, index) => {
-    const value = rawStats[index];
-    return typeof value === 'number' && Number.isFinite(value)
-      ? Math.round(value * 1000) / 10
-      : 0;
-  });
-
+  // Preserve the numeric fields expected by existing scripts, but distinguish
+  // missing data from a real zero for both human and JSON consumers.
   return {
-    value: typeof subjectData.rating?.value === 'number' && Number.isFinite(subjectData.rating.value)
-      ? subjectData.rating.value
-      : 0,
-    count: typeof subjectData.rating?.count === 'number' && Number.isFinite(subjectData.rating.count)
-      ? Math.max(0, Math.trunc(subjectData.rating.count))
-      : 0,
-    stars,
-    wish_count: typeof ratingData.wish_count === 'number' && Number.isFinite(ratingData.wish_count)
-      ? Math.max(0, Math.trunc(ratingData.wish_count))
-      : 0,
-    done_count: typeof ratingData.done_count === 'number' && Number.isFinite(ratingData.done_count)
-      ? Math.max(0, Math.trunc(ratingData.done_count))
-      : 0,
-    doing_count: typeof ratingData.doing_count === 'number' && Number.isFinite(ratingData.doing_count)
-      ? Math.max(0, Math.trunc(ratingData.doing_count))
-      : 0,
-    type_ranks: Array.isArray(ratingData.type_ranks)
-      ? ratingData.type_ranks.filter(isRecord).filter((item) => (
-        typeof item.type === 'string'
-        && typeof item.rank === 'number'
-        && Number.isFinite(item.rank)
-      )) as Array<{ type: string; rank: number }>
-      : []
+    ...(score.status === 'fulfilled' ? score.value : {
+      value: 0, count: 0, partial: true, missing: 'rating', warnings: ['总评分和评价人数读取失败']
+    }),
+    ...(distribution.status === 'fulfilled' ? distribution.value : {
+      stars: [0, 0, 0, 0, 0], wish_count: 0, done_count: 0, doing_count: 0, type_ranks: [],
+      partial: true, missing: 'distribution', warnings: ['评分分布和收藏统计读取失败']
+    })
   };
 }

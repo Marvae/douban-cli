@@ -7,7 +7,6 @@ import {
   getMovieDetail,
   getNowShowing,
   getRank,
-  getRatingStats,
   getTop250
 } from '../api/movie.js';
 import { searchMovies } from '../api/search.js';
@@ -26,12 +25,11 @@ import {
   compactNumber,
   formatTrend,
   idColumn,
-  printRatingBars,
   renderTable
 } from '../ui/output.js';
 import { withPagination } from '../ui/pagination.js';
 import { resolveSubject } from './resolve.js';
-import { registerPosts } from './posts.js';
+import { registerSubjectCommands } from './subject.js';
 
 const TV_TAGS = ['热门', '美剧', '英剧', '日剧', '韩剧', '国产剧', '综艺', '最新'] as const;
 
@@ -506,42 +504,5 @@ export function registerMovieCommands(program: Command): void {
       }
     }));
 
-  program
-    .command('rating <id-or-title>')
-    .helpGroup('电影:')
-    .description('评分分布（ID 或片名）')
-    .option('--json', '以 JSON 输出')
-    .action(withErrorHandler((args) => ({
-      command: 'rating',
-      target: `ID: ${String(args[0] || '未指定')}`,
-      suggestion: '可尝试：douban rating 1292052'
-    }), async (id, opts) => {
-      const { id: movieId } = await resolveSubject('movie', id, Boolean(opts.json));
-      const stats = await withSpinner(
-        '正在获取评分分布...',
-        () => getRatingStats(movieId),
-        !opts.json
-      );
-
-      if (opts.json) {
-        console.log(JSON.stringify(stats, null, 2));
-      } else {
-        console.log(`\n⭐ 评分分布 (${stats.value}分，${compactNumber(stats.count)}人评价)\n`);
-
-        printRatingBars(stats.stars);
-
-        console.log('\n📊 统计');
-        console.log(`想看: ${stats.wish_count.toLocaleString()}`);
-        console.log(`看过: ${stats.done_count.toLocaleString()}`);
-
-        if (stats.type_ranks.length > 0) {
-          console.log('\n🏆 类型排名');
-          stats.type_ranks.forEach((r) => {
-            console.log(`${r.type}: 超过 ${Math.round(r.rank * 100)}% 同类作品`);
-          });
-        }
-      }
-    }));
-
-  registerPosts(program, 'movie');
+  registerSubjectCommands(program, 'movie');
 }

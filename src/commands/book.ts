@@ -4,7 +4,6 @@ import {
   BOOK_LATEST_CATEGORIES,
   getBookChart,
   getBookInfo,
-  getBookRatingStats,
   getBookTop250,
   getLatestBooks,
   searchBooks,
@@ -25,12 +24,11 @@ import {
   compactNumber,
   formatTrend,
   idColumn,
-  printRatingBars,
   renderTable,
   type TableColumn
 } from '../ui/output.js';
 import { resolveSubject } from './resolve.js';
-import { registerPosts } from './posts.js';
+import { registerSubjectCommands } from './subject.js';
 
 function renderBookList(items: BookItem[], heading: string, offset = 0): void {
   console.log(`\n${heading}\n`);
@@ -226,35 +224,7 @@ export function registerBookCommands(program: Command): Command {
       console.log(`\n链接: ${detail.url}`);
     }));
 
-  book
-    .command('rating <query>')
-    .description('评分分布（ID、ISBN 或书名）')
-    .option('--json', '以 JSON 输出')
-    .action(withErrorHandler((args) => ({
-      command: 'book rating',
-      target: `书籍: ${String(args[0])}`,
-      suggestion: '可尝试：douban book rating 三体'
-    }), async (query, opts) => {
-      const { id } = await resolveSubject('book', query, Boolean(opts.json));
-      const stats = await withSpinner(
-        '正在获取书籍评分分布...',
-        () => getBookRatingStats(id),
-        !opts.json
-      );
-
-      if (opts.json) {
-        console.log(JSON.stringify(stats, null, 2));
-        return;
-      }
-
-      console.log(`\n⭐ 评分分布 (${stats.value}分，${compactNumber(stats.count)}人评价)\n`);
-      printRatingBars(stats.stars);
-      console.log(`\n想读: ${compactNumber(stats.wish_count)}`);
-      console.log(`在读: ${compactNumber(stats.doing_count)}`);
-      console.log(`读过: ${compactNumber(stats.done_count)}`);
-    }));
-
-  registerPosts(book, 'book');
+  registerSubjectCommands(book, 'book');
 
   return book;
 }

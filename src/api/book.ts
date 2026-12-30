@@ -11,13 +11,11 @@ import {
 import { parseBookDetailHtml, parseBookMediaList, type ParsedBookDetail } from './book-parsers.js';
 import { searchSubjects, type SearchReadOptions } from './search.js';
 import {
-  getSubjectRatingStats,
   listSubjectCollection,
   readPostPage,
   resolveRecommendations,
   type SubjectPaginatedResult,
-  type SubjectRecommendation,
-  type SubjectRatingStats
+  type SubjectRecommendation
 } from './subject.js';
 import { debug } from '../utils/debug.js';
 
@@ -84,8 +82,6 @@ export interface BookNoteItem {
   time: string;
   url: string;
 }
-
-export type BookRatingStats = SubjectRatingStats;
 
 export const BOOK_CHART_CATEGORIES = {
   '全部': '',
@@ -357,10 +353,6 @@ export async function getBookInfo(id: string): Promise<BookDetail> {
     url: cleanText(mobile?.url || '') || url,
     recommendations: await resolveRecommendations('book', bookId, html?.recommendations)
   };
-}
-
-export function getBookRatingStats(bookId: string): Promise<BookRatingStats> {
-  return getSubjectRatingStats('book', bookId);
 }
 
 export async function getBookNotes(

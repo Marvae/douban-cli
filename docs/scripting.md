@@ -39,6 +39,7 @@ printf '%s\n' '[{"title":"沙丘","year":2021,"type":"movie"}]' | douban resolve
 `--json` 的结果在 stdout，整条命令失败时读 stderr 的 `error.code`。留意 stderr 的 `⚠️` 和结果中的 `partial`、`warnings`。
 
 - `now`、`top250`、`search` 等返回数组。`weekly`、`trending`、短评、长评和笔记的列表在 `items`。评论或笔记只有部分可读时会标记 `partial`，整页无法解析则报错。
+- `rating` 的 `missing` 为 `rating` 或 `distribution` 时，分别忽略总分与人数，或星级分布与收藏统计。缺失部分的 `0` 是兼容旧版的占位值。
 - `search`、`me`、`user` 及图书版加 `--meta` 会输出对象，包含 `items`、`partial`、`warnings`、`nextStart` 和可用的 `total`。搜索续页用 `--start <nextStart>`，不要按去重后的条数推算。收藏用 `--page`。
 - `export --format json` 写文件，不输出 JSON 到终端。先判断[导出退出码](account.md#备份和统计)，避免把旧备份当成新结果。
 
