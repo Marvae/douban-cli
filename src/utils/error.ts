@@ -1,3 +1,5 @@
+import { HttpRequestError, type HttpErrorCode } from '../api/http/errors.js';
+
 type CommandErrorContext = {
   command: string;
   target?: string;
@@ -39,6 +41,8 @@ export type CliErrorPayload = {
     target?: string;
     suggestion?: string;
     matches?: SubjectMatch[];
+    reason?: HttpErrorCode;
+    httpStatus?: number;
   };
 };
 
@@ -132,12 +136,19 @@ function isCommanderError(error: unknown): error is CommanderErrorLike {
   return error instanceof Error && 'code' in error && String(error.code).startsWith('commander.');
 }
 
-function structuredErrorCode(error: unknown): CliErrorCode | undefined {
+function errorChain(error: unknown): Set<Error> {
   const visited = new Set<Error>();
   let current = error;
 
   while (current instanceof Error && !visited.has(current)) {
     visited.add(current);
+    current = current.cause;
+  }
+  return visited;
+}
+
+function structuredErrorCode(chain: Set<Error>): CliErrorCode | undefined {
+  for (const current of chain) {
     const structuredCode = 'code' in current ? String(current.code) : '';
     const structuredStatus = 'status' in current ? Number(current.status) : Number.NaN;
 
@@ -154,14 +165,11 @@ function structuredErrorCode(error: unknown): CliErrorCode | undefined {
     if (['CHALLENGE', 'CONTENT_TYPE', 'INVALID_JSON', 'REDIRECT', 'SCHEMA_MISMATCH'].includes(structuredCode)) {
       return 'HTTP_ERROR';
     }
-
-    current = current.cause;
   }
-
   return undefined;
 }
 
-function classifyError(error: unknown, message: string): CliErrorCode {
+function classifyError(error: unknown, message: string, chain: Set<Error>): CliErrorCode {
   if (isCommanderError(error)) {
     if (error.code === 'commander.unknownCommand') {
       return 'UNKNOWN_COMMAND';
@@ -169,7 +177,7 @@ function classifyError(error: unknown, message: string): CliErrorCode {
     return 'INVALID_ARGUMENT';
   }
 
-  const structuredCode = structuredErrorCode(error);
+  const structuredCode = structuredErrorCode(chain);
   if (structuredCode) return structuredCode;
 
   const normalized = message.toLowerCase();
@@ -237,9 +245,11 @@ function suggestRecovery(error: unknown, code: CliErrorCode, ctx: CommandErrorCo
 
 export function createErrorPayload(error: unknown, ctx: CommandErrorContext): CliErrorPayload {
   const rawMessage = isCommanderError(error) ? translateCommanderMessage(toMessage(error)) : toMessage(error);
-  const code = classifyError(error, rawMessage);
+  const chain = errorChain(error);
+  const http = [...chain].find(cause => cause instanceof HttpRequestError);
+  const code = classifyError(error, rawMessage, chain);
   const target = ctx.target ? redactSensitiveArguments(ctx.target) : undefined;
-  const recovery = suggestRecovery(error, code, ctx);
+  const recovery = suggestRecovery(http ?? error, code, ctx);
   const suggestion = recovery ? redactSensitiveArguments(recovery) : undefined;
   const matches = error instanceof AmbiguousMatchError ? error.matches : undefined;
   return {
@@ -248,6 +258,7 @@ export function createErrorPayload(error: unknown, ctx: CommandErrorContext): Cl
       code,
       message: redactSensitiveArguments(rawMessage),
       command: ctx.command,
+      ...(http && { reason: http.code, httpStatus: http.status }),
       ...(target ? { target } : {}),
       ...(suggestion ? { suggestion } : {}),
       ...(matches && matches.length > 0 ? { matches } : {})

@@ -25,7 +25,7 @@ interface TextResponse {
   status: number;
 }
 
-const RETRYABLE_STATUS = new Set([408, 429, 500, 502, 503, 504]);
+const RETRYABLE_STATUS = new Set([408, 500, 502, 503, 504]);
 
 function defaultSleep(delayMs: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, delayMs));
@@ -199,8 +199,10 @@ export class HttpClient {
         }
 
         if (!response.ok) {
-          const retryable = RETRYABLE_STATUS.has(response.status);
           const retryAfterMs = parseRetryAfter(response.headers.get('retry-after'));
+          // A rate limit without a cooldown is not a transient server failure.
+          const retryable = RETRYABLE_STATUS.has(response.status)
+            || (response.status === 429 && retryAfterMs !== null && retryAfterMs > 0);
           // Stop rather than retry earlier than the server permits when its
           // requested cooldown exceeds this client's automatic wait budget.
           if (retryable && attempt < this.maxAttempts

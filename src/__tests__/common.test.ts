@@ -36,10 +36,10 @@ describe('api/common helpers', () => {
     expect(delays).toEqual([2000]);
   });
 
-  it('stops instead of shortening a server-requested rate-limit cooldown', async () => {
+  it.each([null, '0', '120'])('stops on 429 without a usable cooldown (Retry-After: %s)', async delay => {
     const fetchMock = vi.fn().mockResolvedValue(new Response('busy', {
       status: 429,
-      headers: { 'Retry-After': '120' }
+      headers: delay ? { 'Retry-After': delay } : undefined
     }));
     const sleep = vi.fn();
     const client = new HttpClient({ fetchImpl: fetchMock, sleep, maxRetryDelayMs: 10000 });

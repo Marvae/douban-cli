@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { AmbiguousMatchError, CliArgumentError, handleProgramError, withErrorHandler } from '../utils/error.ts';
+import { HttpRequestError } from '../api/http/errors.ts';
+import { AmbiguousMatchError, CliArgumentError, createErrorPayload, handleProgramError, withErrorHandler } from '../utils/error.ts';
 
 const originalArgv = process.argv;
 
@@ -88,6 +89,13 @@ describe('utils/error', () => {
 
     const payload = JSON.parse(String(stderr.mock.calls[0]?.[0]));
     expect(payload.error.code).toBe('NOT_FOUND');
+  });
+
+  it('exposes nested challenges without leaking response contents', () => {
+    const cause = new HttpRequestError('blocked', { code: 'CHALLENGE', status: 403, url: '', responseSnippet: 'private' });
+    const { error } = createErrorPayload(new Error('failed', { cause }), { command: 'me' });
+    expect(error).toMatchObject({ code: 'HTTP_ERROR', reason: 'CHALLENGE', httpStatus: 403 });
+    expect(JSON.stringify(error)).not.toContain('private');
   });
 
   it('preserves structured transport metadata through an error cause', async () => {
