@@ -125,6 +125,14 @@ describe('mutation contracts', () => {
     expect(requestBody(fetchMock, 2).get('ck')).toBe('fresh-ck');
   });
 
+  it('keeps HTTP 429 even when the response message suggests a login refresh', async () => {
+    const fetchMock = vi.fn().mockResolvedValueOnce(Response.json({ msg: '请先登录' }, { status: 429 }));
+    vi.stubGlobal('fetch', fetchMock);
+    await expect(submitSubjectInterestForm(SUBJECT_ACTIONS.movie, '123', { interest: 'do' }, 'fake', 'test-ck'))
+      .rejects.toMatchObject({ code: 'HTTP_STATUS', status: 429 });
+    expect(fetchMock).toHaveBeenCalledOnce();
+  });
+
   it('does not fallback after server, transport, or decoder failures', async () => {
     for (const response of [
       new Response('server error', { status: 500 }),

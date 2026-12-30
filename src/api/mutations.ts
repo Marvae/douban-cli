@@ -1,16 +1,6 @@
-import { BASE, BOOK_BASE, FETCH_TIMEOUT_MS, UA, fetchHtml } from './common.js';
+import { BASE, BOOK_BASE, FETCH_TIMEOUT_MS, UA, fetchHtml, isRecord } from './common.js';
 import { debug } from '../utils/debug.js';
 import { formEncode } from '../utils/parsing.js';
-
-interface DoubanJsonResponse {
-  r?: number;
-  msg?: string;
-  status?: string;
-  ok?: boolean;
-  success?: boolean;
-  error?: string;
-  [key: string]: unknown;
-}
 
 type JsonObject = Record<string, unknown>;
 
@@ -21,6 +11,8 @@ interface MutationEndpoint<T> {
 }
 
 class MutationHttpError extends Error {
+  readonly code = 'HTTP_STATUS';
+
   constructor(message: string, readonly status: number) {
     super(message);
     this.name = 'MutationHttpError';
@@ -74,44 +66,21 @@ const CK_ERROR_PATTERNS: RegExp[] = [
   /更新[^\n]{0,20}登录状态/i
 ];
 
-function parseJsonResponse(text: string): DoubanJsonResponse | null {
-  try {
-    return JSON.parse(text) as DoubanJsonResponse;
-  } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
-    debug('mutations', `JSON 解析失败: ${message}`);
-    return null;
-  }
-}
-
-function parseApiError(res: Response, text: string): string {
-  const parsed = parseJsonResponse(text);
-  if (parsed && typeof parsed.msg === 'string' && parsed.msg.trim()) {
-    return parsed.msg.trim();
-  }
-  if (parsed && typeof parsed.error === 'string' && parsed.error.trim()) {
-    return parsed.error.trim();
-  }
-  return `HTTP ${res.status}: ${text.slice(0, 120)}`;
-}
-
-function parseJsonObject(text: string): JsonObject {
-  const trimmed = text.trim();
-  if (!trimmed) {
-    throw new Error('豆瓣接口返回空响应');
-  }
-
+async function readMutationResponse(res: Response): Promise<JsonObject> {
+  const text = (await res.text()).trim();
   let parsed: unknown;
   try {
-    parsed = JSON.parse(text) as unknown;
+    parsed = JSON.parse(text);
   } catch {
-    throw new Error(`豆瓣接口返回非 JSON 对象: ${trimmed.slice(0, 120)}`);
+    // Error pages and empty responses still carry a meaningful HTTP status.
   }
-
-  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-    throw new Error(`豆瓣接口返回非 JSON 对象: ${trimmed.slice(0, 120)}`);
+  if (!res.ok) {
+    const fallback = `HTTP ${res.status}: ${text.slice(0, 120)}`;
+    throw new MutationHttpError(isRecord(parsed) ? responseMessage(parsed, fallback) : fallback, res.status);
   }
-  return parsed as JsonObject;
+  if (!text) throw new Error('豆瓣接口返回空响应');
+  if (!isRecord(parsed)) throw new Error('豆瓣接口返回非 JSON 对象');
+  return parsed;
 }
 
 function responseMessage(payload: JsonObject, fallback: string): string {
@@ -196,11 +165,7 @@ async function postForm<T>(
     signal: AbortSignal.timeout(FETCH_TIMEOUT_MS)
   });
 
-  const text = await res.text();
-  if (!res.ok) {
-    throw new MutationHttpError(parseApiError(res, text), res.status);
-  }
-  return endpoint.decode(parseJsonObject(text));
+  return endpoint.decode(await readMutationResponse(res));
 }
 
 function isUnsupportedEndpointError(error: unknown): boolean {
@@ -247,6 +212,7 @@ function clearCachedCk(cookies: string): void {
 }
 
 function isCkRelatedError(error: unknown): boolean {
+  if (error instanceof MutationHttpError && (error.status === 429 || error.status >= 500)) return false;
   const message = error instanceof Error ? error.message : String(error);
   const normalized = message.trim();
   return CK_ERROR_PATTERNS.some((pattern) => pattern.test(normalized));
