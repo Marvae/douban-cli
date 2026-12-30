@@ -1,4 +1,5 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import * as timing from '../utils/timing.ts';
 import { Command } from 'commander';
 import { registerAgentCommands } from '../commands/agent.ts';
 import * as jsonInput from '../commands/json-input.ts';
@@ -10,6 +11,10 @@ import { withErrorHandler } from '../utils/error.ts';
 vi.mock('../auth/index.js', () => ({ getOptionalSessionCookies: async () => undefined }));
 
 const originalArgv = process.argv;
+
+beforeEach(() => {
+  vi.spyOn(timing, 'sleep').mockResolvedValue(undefined);
+});
 
 afterEach(() => {
   process.argv = originalArgv;
@@ -59,6 +64,7 @@ describe('search', () => {
     await expect(searchMovies('测试', 0, 30, { warnings })).resolves.toHaveLength(20);
     expect(warnings).toEqual([expect.stringContaining('结果可能不完整')]);
     expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(timing.sleep).toHaveBeenCalledOnce();
   });
 
   it('distinguishes a genuine empty result from a page that cannot be parsed', async () => {

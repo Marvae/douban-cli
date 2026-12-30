@@ -39,6 +39,8 @@ printf '%s\n' '[{"title":"沙丘","year":2021,"type":"movie"}]' | douban resolve
 
 ## 读取和翻页
 
+一次查询需要连续取多页时，搜索、收藏、Top250 和热映会在请求之间等 1 秒。`export`、`stats`、`sync` 可用 `--delay` 调整间隔。
+
 `--json` 的结果在 stdout，整条命令失败时读 stderr 的 `error.code`。详情、评分等只有部分来源可用时会保留已取得的数据，检查 `partial`、`warnings` 和 stderr 的 `⚠️`，不要把缺失当作空结果。
 
 - `now`、`top250`、`book top250` 和 `search` 的 `--json` 返回数组。热映和 Top250 加 `--meta` 可读 `items`、`partial`、`warnings`。后续请求失败时保留已取到的条目，退出码 `2`，稍后重查本页，不要直接跳到下一页。

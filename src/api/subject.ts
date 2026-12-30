@@ -1,4 +1,5 @@
-import { cleanParagraphs, cleanText, fetchJson, isRecord, normalizeTitle, readWarning, ResponseSchemaError, type PartialRead } from './common.js';
+import { cleanParagraphs, cleanText, fetchJson, isRecord, normalizeTitle, PAGE_DELAY_MS, readWarning, ResponseSchemaError, type PartialRead } from './common.js';
+import { sleep } from '../utils/timing.js';
 
 export type SubjectKind = 'movie' | 'book';
 
@@ -71,6 +72,7 @@ export async function listSubjectCollection(
   const results: CollectionSubject[] = [];
   let cursor = start;
   while (results.length < limit) {
+    if (cursor > start) await sleep(PAGE_DELAY_MS);
     try {
       const { items, total } = await getSubjectCollection(kind, collection, cursor, Math.min(50, limit - results.length));
       if (items.length === 0 && cursor < total) {

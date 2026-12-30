@@ -1,4 +1,4 @@
-import { BOOK_BASE, BASE, cleanText, fetchHtml, HttpRequestError, ResponseSchemaError, STALE_SESSION_WARNING } from './common.js';
+import { BOOK_BASE, BASE, cleanText, fetchHtml, HttpRequestError, PAGE_DELAY_MS, ResponseSchemaError, STALE_SESSION_WARNING } from './common.js';
 import { sleep } from '../utils/timing.js';
 
 export type CollectionKind = 'movie' | 'book';
@@ -291,7 +291,7 @@ async function loadUserCollectionPage(
   if (!userId) throw new Error('用户 ID 不能为空');
   const start = options.start ?? 0;
   const count = options.count ?? 15;
-  const pageDelayMs = options.pageDelayMs ?? 0;
+  const pageDelayMs = options.pageDelayMs ?? PAGE_DELAY_MS;
   if (!Number.isInteger(start) || start < 0) throw new Error('start 必须是非负整数');
   if (!Number.isInteger(count) || count <= 0 || count > MAX_COLLECTION_COUNT) {
     throw new Error(`count 必须是 1-${MAX_COLLECTION_COUNT} 的整数`);

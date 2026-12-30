@@ -1,9 +1,14 @@
 import { readFileSync } from 'node:fs';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import * as timing from '../utils/timing.ts';
 import { getBookChart, getBookTop250, getLatestBooks } from '../api/book.ts';
 import { getUserCollectionPage } from '../api/collection.ts';
 import { getHot, getMovieDetail, getRank, getTop250 } from '../api/movie.ts';
 import { getSubjectComments, getSubjectRatingStats, getSubjectReviews } from '../api/subject.ts';
+
+beforeEach(() => {
+  vi.spyOn(timing, 'sleep').mockResolvedValue(undefined);
+});
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -294,7 +299,7 @@ describe('partial rating and collection data', () => {
     expect(fetchMock).toHaveBeenCalledTimes(3);
   });
 
-  it('waits between upstream collection pages when pacing is requested', async () => {
+  it.each([undefined, 7, 0])('paces only subsequent collection pages (delay: %s)', async pageDelayMs => {
     const fetchMock = vi.fn(async (input: string | URL | Request) => {
       const start = Number(new URL(String(input)).searchParams.get('start') || 0);
       const itemCount = start === 0 ? 15 : 1;
@@ -305,7 +310,6 @@ describe('partial rating and collection data', () => {
       const next = start === 0 ? '<span class="next"><a href="?start=15">后页</a></span>' : '';
       return htmlResponse(`<span class="subject-num">${start + 1}-${start + itemCount} / 16</span>${items}${next}`);
     });
-    const timeoutSpy = vi.spyOn(globalThis, 'setTimeout');
     vi.stubGlobal('fetch', fetchMock);
 
     const page = await getUserCollectionPage({
@@ -313,11 +317,11 @@ describe('partial rating and collection data', () => {
       userId: 'tester',
       status: 'collect',
       count: 16,
-      pageDelayMs: 7
+      pageDelayMs
     });
 
     expect(page.items).toHaveLength(16);
     expect(fetchMock).toHaveBeenCalledTimes(2);
-    expect(timeoutSpy.mock.calls.some((call) => call[1] === 7)).toBe(true);
+    expect(vi.mocked(timing.sleep).mock.calls).toEqual(pageDelayMs === 0 ? [] : [[pageDelayMs ?? 1000]]);
   });
 });

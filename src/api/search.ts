@@ -3,11 +3,13 @@ import {
   fetchJson,
   isRecord,
   normalizeTitle,
+  PAGE_DELAY_MS,
   ResponseSchemaError,
   withOptionalSession,
   type SessionReadOptions
 } from './common.js';
 import type { SubjectKind } from './subject.js';
+import { sleep } from '../utils/timing.js';
 
 export interface SearchItem {
   id: string;
@@ -88,6 +90,7 @@ export async function searchSubjects(
   const seen = new Set<string>();
   let cursor = start;
   while (results.length < limit) {
+    if (cursor > start) await sleep(PAGE_DELAY_MS);
     const url = `https://m.douban.com/rexxar/api/v2/search/${kind}?q=${encodeURIComponent(query)}&start=${cursor}&count=${PAGE_SIZE}`;
     try {
       const data = await withOptionalSession(options, (session) => fetchJson<unknown>(url, {

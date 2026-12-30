@@ -1,4 +1,4 @@
-import { cleanText, extractNumericId, fetchHtml, fetchJson, isRecord, readWarning, ResponseSchemaError } from './common.js';
+import { cleanText, extractNumericId, fetchHtml, fetchJson, isRecord, PAGE_DELAY_MS, readWarning, ResponseSchemaError } from './common.js';
 import { sleep } from '../utils/timing.js';
 
 export interface DoulistItem {
@@ -139,7 +139,7 @@ export async function getDoulist(
   let cursor = start;
   let total = Number.POSITIVE_INFINITY;
   while (items.length < limit && cursor < total) {
-    if (cursor > start) await sleep(options.delayMs ?? 1000);
+    if (cursor > start) await sleep(options.delayMs ?? PAGE_DELAY_MS);
     const url = `${DOULIST_API}/${id}/items?start=${cursor}&count=${Math.min(50, limit - items.length)}`;
     try {
       const data = await fetchJson<unknown>(url, headers);

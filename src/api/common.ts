@@ -8,6 +8,7 @@ export const UA = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/5
 export const BASE = 'https://movie.douban.com';
 export const BOOK_BASE = 'https://book.douban.com';
 export const FETCH_TIMEOUT_MS = 30000;
+export const PAGE_DELAY_MS = 1000;
 
 const httpClient = new HttpClient({
   defaultHeaders: { 'User-Agent': UA, 'Accept-Language': 'zh-CN,zh;q=0.9,en;q=0.8' },
