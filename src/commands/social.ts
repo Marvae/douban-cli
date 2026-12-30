@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs';
+import { readInputText } from './json-input.js';
 import { Command } from 'commander';
 import { createReview, followUser, unfollowUser } from '../api/mutations.js';
 import { ensureAuth } from '../auth/index.js';
@@ -13,7 +13,7 @@ export function registerSocialCommands(program: Command): void {
     .command('review <movieId> <title> [content]')
     .helpGroup(ACCOUNT_WRITE_GROUP)
     .description('发布电影长评 [需登录]')
-    .option('--file <path>', '从文件读取长评内容')
+    .option('--file <path>', '从 UTF-8 文件读取长评内容')
     .option('--json', '以 JSON 输出')
     .action(withErrorHandler(([movieId]) => ({
       command: 'review', target: `电影ID: ${movieId}`,
@@ -22,8 +22,9 @@ export function registerSocialCommands(program: Command): void {
       const id = movieId.trim();
       if (!isNumericId(id)) throw new CliArgumentError('电影 ID 必须是纯数字');
       if (!title.trim()) throw new CliArgumentError('长评标题不能为空');
-      if (opts.file && content) throw new CliArgumentError('--file 不能与 [content] 同时使用');
-      const body = (opts.file ? readFileSync(opts.file, 'utf8') : content ?? '').trim();
+      if (opts.file !== undefined && content !== undefined) throw new CliArgumentError('--file 不能与 [content] 同时使用');
+      if (opts.file !== undefined && !opts.file.trim()) throw new CliArgumentError('--file 路径不能为空');
+      const body = (opts.file ? readInputText(opts.file) : content ?? '').trim();
       if (!body) throw new CliArgumentError('长评内容不能为空，请传 [content] 或 --file');
 
       const auth = await withSpinner('正在检查登录状态...', ensureAuth, !opts.json);

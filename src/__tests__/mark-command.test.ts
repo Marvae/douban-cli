@@ -279,12 +279,18 @@ describe('mark commands', () => {
       expect(mocks.ensureAuth).not.toHaveBeenCalled();
     });
 
-    it('rejects titles in batch files before any request', async () => {
+    it.each([
+      ['mark', '1292052\nprivate draft', '--wish'],
+      ['rate', '1292052,4\n3001114\t\t5'],
+      ['comment', '1292052,ok\n\t3001114\tprivate draft'],
+      ['comment', `1292052,ok\n3001114,${'字'.repeat(351)}`]
+    ])('rejects a bad later row before any request without echoing its contents: %s', async (command, lines, ...flags) => {
       setUp();
-      await run(['mark', '--file', batchFile('1292052\n沙丘\n'), '--wish']);
-
+      await run([command, '--file', batchFile(`# header\n${lines}`), ...flags]);
       expect(process.exitCode).toBe(1);
-      expect(String(vi.mocked(console.error).mock.calls[0]?.[0])).toContain('无效电影 ID: 沙丘');
+      const error = JSON.parse(vi.mocked(console.error).mock.calls[0][0]).error;
+      expect(error.message).toContain('第 3 行');
+      expect(error.message).not.toContain('private draft');
       expect(mocks.ensureAuth).not.toHaveBeenCalled();
       expect(mocks.searchMovies).not.toHaveBeenCalled();
     });

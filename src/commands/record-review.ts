@@ -1,4 +1,5 @@
-import { resolveSubjectId, type SubjectRef } from './resolve.js';
+import { resolveSubjectId } from './resolve.js';
+import type { WriteItem } from './edit-file.js';
 import { getSubjectTitle, type SubjectKind } from '../api/subject.js';
 import {
   applyRecordPatch, editSubjectRecord, getSubjectRecord, removeSubjectRecord,
@@ -13,11 +14,6 @@ import { finishReview, type ReviewOutput } from './review-output.js';
 import { sleep } from '../utils/timing.js';
 
 export type Operation = 'patch' | 'comment' | 'remove' | 'editor';
-export interface WriteItem {
-  ref: SubjectRef;
-  title?: string;
-  patch: RecordPatch;
-}
 
 export function commentPatch(before: SubjectRecord, patch: RecordPatch): RecordPatch {
   return before.status === 'none' ? { ...patch, status: 'collect' } : patch;

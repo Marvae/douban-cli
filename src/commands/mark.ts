@@ -11,9 +11,9 @@ import type { SubjectActionKind, SubjectInterest } from '../api/mutations.js';
 import { getSubjectTitle } from '../api/subject.js';
 import { isReadBlocked } from '../api/common.js';
 import { canPrompt } from '../ui/prompt.js';
-import { commentFields, ratingFields, readEditFile, readTextBatch, STATUS_KEYS } from './edit-file.js';
+import { commentFields, ratingFields, readEditFile, readTextBatch, STATUS_KEYS, type WriteItem } from './edit-file.js';
 import { describeRecord } from '../ui/record-editor.js';
-import { commentPatch, nextDelayMs, runReview, type Operation, type WriteItem } from './record-review.js';
+import { commentPatch, nextDelayMs, runReview, type Operation } from './record-review.js';
 import { withSpinner } from '../ui/spinner.js';
 import { CliArgumentError, describeCliError, withErrorHandler } from '../utils/error.js';
 import { validateReviewOutput, type ReviewOutput } from './review-output.js';
@@ -62,8 +62,10 @@ function sharedPatch(opts: WriteOptions): RecordPatch {
   return patch;
 }
 
-function rejectMixedInput(opts: WriteOptions, hasInlineInput: boolean): void {
-  if (opts.file && hasInlineInput) throw new CliArgumentError('--file 不能与单条模式参数同时使用');
+function rejectMixedInput(opts: WriteOptions, ...inline: unknown[]): void {
+  if (opts.file === undefined) return;
+  if (!opts.file.trim()) throw new CliArgumentError('--file 路径不能为空');
+  if (inline.some(value => value !== undefined)) throw new CliArgumentError('--file 不能与单条模式参数同时使用');
 }
 
 /** Check for throttling before starting a write. A missing title alone is harmless. */
@@ -136,7 +138,7 @@ function addWriteOptions(command: Command, batchHelp: string): Command {
     .option('--private', '仅自己可见（新增默认私密，修改沿用原可见性）')
     .option('--public', '设为公开（不发广播）')
     .option('--dry-run', '预览修改和可见性，不提交')
-    .option('--file <path>', batchHelp)
+    .option('--file <path>', `${batchHelp}（UTF-8，提交前检查整批格式和重复 ID）`)
     .option('--receipt <path>', '交互结束后写入 JSON 回执（不含短评）')
     .option('--delay <seconds>', '批量请求间隔（秒），默认随机 1-2 秒')
     .option('--json', '以 JSON 输出，不询问确认')
@@ -156,7 +158,7 @@ function registerKindCommands(parent: Command, profile: KindProfile): void {
 
   const edit = group(parent.command(`edit [${subjectArg}]`))
     .description(`交互编辑${noun}记录，或预览并提交 JSON 草稿 [需登录]`)
-    .option('--file <path>', 'JSON 数组：id、status、可选 score、comment、tags、private；- 从标准输入预览')
+    .option('--file <path>', 'UTF-8 JSON 数组：id、status、可选 score、comment、tags、private；- 从标准输入预览')
     .option('--receipt <path>', '交互结束后写入 JSON 回执（不含短评）')
     .option('--remaining <path>', '交互提交失败时仅另存尚未尝试的草稿')
     .option('--private', '仅自己可见（新增默认私密）')
@@ -166,7 +168,7 @@ function registerKindCommands(parent: Command, profile: KindProfile): void {
     .option('--json', '以 JSON 输出文件预览，需与 --dry-run 同用')
     .addHelpText('after', `\nstatus: ${statusFlags.map(flag => flag.key).join(' / ')}。预览时输入编号编辑，-编号跳过，q 取消。`);
   edit.action(withErrorHandler({ command: `${prefix}edit` }, async (id: string | undefined, opts) => {
-    rejectMixedInput(opts, Boolean(id));
+    rejectMixedInput(opts, id);
     if (!id && !opts.file) throw new CliArgumentError(missing);
     if (opts.file === '-' && !opts.dryRun) throw new CliArgumentError('标准输入仅允许 --dry-run 预览');
     if (opts.remaining !== undefined && !opts.file) throw new CliArgumentError('--remaining 需要 --file');
@@ -184,7 +186,7 @@ function registerKindCommands(parent: Command, profile: KindProfile): void {
     options: `状态：${statusHelp}（三选一）`,
     suggestion: `可尝试：douban ${prefix}mark ${example} --wish`
   }, async (id: string | undefined, opts) => {
-    rejectMixedInput(opts, Boolean(id));
+    rejectMixedInput(opts, id);
     const selected = statusFlags.filter(({ key }) => opts[key]);
     const startEditing = !selected.length && id && interactive(opts);
     if (!startEditing && selected.length !== 1) throw new CliArgumentError(`必须且只能选择 ${statusHelp} 之一`);
@@ -203,7 +205,7 @@ function registerKindCommands(parent: Command, profile: KindProfile): void {
     options: '评分范围：1-5；短评可选',
     suggestion: `可尝试：douban ${prefix}rate ${example} --score 5 "值得重看"`
   }, async (id: string | undefined, comment: string | undefined, opts) => {
-    rejectMixedInput(opts, Boolean(id || comment || opts.score));
+    rejectMixedInput(opts, id, comment, opts.score);
     if (!id && !opts.file) throw new CliArgumentError(missing);
     const shared: RecordPatch = { ...sharedPatch(opts), status: opts[keys.do] ? 'do' : 'collect' };
     const items = opts.file
@@ -218,7 +220,7 @@ function registerKindCommands(parent: Command, profile: KindProfile): void {
     command: `${prefix}comment`,
     suggestion: `可尝试：douban ${prefix}comment ${example} "值得重看"`
   }, async (id: string | undefined, text: string | undefined, opts) => {
-    rejectMixedInput(opts, Boolean(id || text));
+    rejectMixedInput(opts, id, text);
     if (!id && !opts.file) throw new CliArgumentError(missing);
     const shared = sharedPatch(opts);
     const items = opts.file
@@ -231,14 +233,14 @@ function registerKindCommands(parent: Command, profile: KindProfile): void {
     .description(`取消${noun}标记，同时删除评分、短评和标签（交互终端需输入 y） [需登录]`)
     .option('--dry-run', '只预览修改，不提交')
     .option('--receipt <path>', '交互结束后写入 JSON 回执（不含短评）')
-    .option('--file <path>', `批量模式：每行一个${kind === 'book' ? ' ID 或 ISBN' : '条目 ID'}`)
+    .option('--file <path>', `UTF-8 批量文件：每行一个${kind === 'book' ? ' ID 或 ISBN' : '条目 ID'}，不重复`)
     .option('--delay <seconds>', '批量请求间隔（秒），默认随机 1-2 秒')
     .option('--json', '以 JSON 输出，不询问确认');
   unmark.action(withErrorHandler({
     command: `${prefix}unmark`,
     suggestion: `可尝试：douban ${prefix}unmark ${example} --dry-run`
   }, async (id: string | undefined, opts) => {
-    rejectMixedInput(opts, Boolean(id));
+    rejectMixedInput(opts, id);
     if (!id && !opts.file) throw new CliArgumentError(missing);
     const items = opts.file ? readTextBatch(opts.file, kind, {}) : [await singleItem(kind, id, opts, {})];
     await runWrites(items, opts, profile, 'remove');

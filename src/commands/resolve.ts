@@ -112,7 +112,7 @@ export function parseSubjectRef(kind: SubjectKind, value: string): SubjectRef {
   const isbn = kind === 'book' ? bookIsbn(text) : null;
   if (isbn) return { isbn };
   if (isNumericId(text) && text.length < 10) return { id: text };
-  throw new CliArgumentError(`无效${NOUN[kind]} ID${kind === 'book' ? ' 或 ISBN' : ''}: ${value}`);
+  throw new CliArgumentError(`无效${NOUN[kind]} ID${kind === 'book' ? ' 或 ISBN' : ''}`);
 }
 
 export async function resolveSubjectId(ref: SubjectRef): Promise<string> {

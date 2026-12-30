@@ -143,7 +143,7 @@ export async function getSubjectRecord(kind: SubjectActionKind, id: string, cook
   return (await readRecordForm(kind, id, cookies)).record;
 }
 
-export function applyRecordPatch(before: SubjectRecord, patch: RecordPatch): SubjectRecord {
+export function validateRecordPatch(patch: RecordPatch, status = patch.status): void {
   if (patch.rating != null && !(Number.isInteger(patch.rating) && patch.rating >= 1 && patch.rating <= 5)) {
     throw new Error('评分必须是 1-5 的整数');
   }
@@ -153,10 +153,14 @@ export function applyRecordPatch(before: SubjectRecord, patch: RecordPatch): Sub
   if (patch.tags?.some((tag) => !tag || /\s/.test(tag))) {
     throw new Error('标签不能为空，也不能包含空白字符');
   }
-  const status = patch.status ?? before.status;
-  if (status === 'none') throw new Error('该条目尚未标记，请同时指定状态');
   // Douban keeps no rating for 想看/想读, so a rating would never read back.
   if (status === 'wish' && patch.rating != null) throw new Error('“想看/想读”状态不能评分');
+}
+
+export function applyRecordPatch(before: SubjectRecord, patch: RecordPatch): SubjectRecord {
+  const status = patch.status ?? before.status;
+  if (status === 'none') throw new Error('该条目尚未标记，请同时指定状态');
+  validateRecordPatch(patch, status);
   const rating = status === 'wish' ? null : patch.rating !== undefined ? patch.rating : before.rating;
   return {
     ...before,
