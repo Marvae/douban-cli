@@ -17,6 +17,7 @@ import { describeRecord } from '../ui/record-editor.js';
 import { commentPatch, nextDelayMs, runReview, type Operation, type WriteItem, type WriteTarget } from './record-review.js';
 import { withSpinner } from '../ui/spinner.js';
 import { CliArgumentError, createErrorPayload, withErrorHandler } from '../utils/error.js';
+import { validateReviewOutput, type ReviewOutput } from './review-output.js';
 import { formatResolvedLabel, parseSubjectRef, resolveSubject } from './resolve.js';
 import { parseDelaySeconds, sleep } from '../utils/timing.js';
 import { formatStars, STATUS_LABELS, subjectLabel } from '../ui/output.js';
@@ -29,7 +30,7 @@ const PROFILES = {
 } as const;
 type KindProfile = typeof PROFILES[SubjectActionKind];
 
-interface WriteOptions {
+interface WriteOptions extends ReviewOutput {
   file?: string;
   delay?: string;
   json?: boolean;
@@ -111,9 +112,12 @@ function describeChange(change: RecordChange): string {
 async function runWrites(items: WriteItem[], opts: WriteOptions, profile: KindProfile, operation: Operation = 'patch'): Promise<void> {
   const delaySeconds = parseDelaySeconds(opts.delay);
   const review = interactive(opts);
-  if (!review && operation === 'editor') throw new CliArgumentError('编辑需要交互式终端');
+  if (!review && (operation === 'editor' || opts.receipt !== undefined || opts.remaining !== undefined)) {
+    throw new CliArgumentError('交互编辑、--receipt 和 --remaining 需要终端，不能与 --dry-run 或 --json 同用');
+  }
+  if (review) validateReviewOutput(opts);
   const auth = await withSpinner('正在检查登录状态...', () => ensureAuth(), !opts.json);
-  if (review) return runReview(items, profile.kind, operation, auth, delaySeconds);
+  if (review) return runReview(items, profile.kind, operation, auth, delaySeconds, opts);
   const options = { dryRun: opts.dryRun, ck: auth.ck };
   const results = [];
 
@@ -160,6 +164,7 @@ function addWriteOptions(command: Command, batchHelp: string): Command {
     .option('--public', '设为公开（不发广播）')
     .option('--dry-run', '预览修改和可见性，不提交')
     .option('--file <path>', batchHelp)
+    .option('--receipt <path>', '交互结束后写入 JSON 回执（不含短评）')
     .option('--delay <seconds>', '批量请求间隔（秒），默认随机 1-2 秒')
     .option('--json', '以 JSON 输出，不询问确认')
     .addHelpText('after', '\n交互终端先预览：输入编号编辑，私密修改回车提交，公开需输入 y。管道或 --json 请先用 --dry-run。');
@@ -179,6 +184,8 @@ function registerKindCommands(parent: Command, profile: KindProfile): void {
   const edit = group(parent.command(`edit [${subjectArg}]`))
     .description(`交互编辑${noun}记录，或预览并提交 JSON 草稿 [需登录]`)
     .option('--file <path>', 'JSON 数组：id、status、可选 score、comment、tags、private；- 从标准输入预览')
+    .option('--receipt <path>', '交互结束后写入 JSON 回执（不含短评）')
+    .option('--remaining <path>', '交互提交失败时仅另存尚未尝试的草稿')
     .option('--private', '仅自己可见（新增默认私密）')
     .option('--public', '公开，需要输入 y 确认')
     .option('--delay <seconds>', '条目间隔（秒），默认随机 1-2 秒')
@@ -189,6 +196,7 @@ function registerKindCommands(parent: Command, profile: KindProfile): void {
     rejectMixedInput(opts, Boolean(id));
     if (!id && !opts.file) throw new CliArgumentError(missing);
     if (opts.file === '-' && !opts.dryRun) throw new CliArgumentError('标准输入仅允许 --dry-run 预览');
+    if (opts.remaining !== undefined && !opts.file) throw new CliArgumentError('--remaining 需要 --file');
     if (!interactive(opts) && !(opts.file && opts.dryRun)) throw new CliArgumentError('edit 需要交互式终端；仅预览请用 --file 和 --dry-run');
     const patch = sharedPatch(opts);
     if (opts.file) return runWrites(readEditFile(opts.file, kind, patch.private), opts, profile);
@@ -275,6 +283,7 @@ function registerKindCommands(parent: Command, profile: KindProfile): void {
   const unmark = group(parent.command(`unmark [${subjectArg}]`))
     .description(`取消${noun}标记，同时删除评分、短评和标签（交互终端需输入 y） [需登录]`)
     .option('--dry-run', '只预览修改，不提交')
+    .option('--receipt <path>', '交互结束后写入 JSON 回执（不含短评）')
     .option('--file <path>', `批量模式：每行一个${kind === 'book' ? ' ID 或 ISBN' : '条目 ID'}`)
     .option('--delay <seconds>', '批量请求间隔（秒），默认随机 1-2 秒')
     .option('--json', '以 JSON 输出，不询问确认');

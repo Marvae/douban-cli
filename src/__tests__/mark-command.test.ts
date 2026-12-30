@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -194,8 +194,12 @@ describe('mark commands', () => {
         { id: '200', status: 'watching', score: 2, comment: '追剧中' }
       ]));
       for (const answer of ['-1', '2', '2', '4', '', '']) mocks.ask.mockResolvedValueOnce(answer);
-      await run(['edit', '--file', file, '--delay', '0'], false);
+      const receipt = file + '.receipt';
+      await run(['edit', '--file', file, '--delay', '0', '--receipt', receipt], false);
       expect(mocks.getSubjectRecord).toHaveBeenCalledTimes(2);
+      const report = readFileSync(receipt, 'utf8');
+      expect(report).not.toContain('追剧中');
+      expect(JSON.parse(report)).toMatchObject({ completed: 1, items: [{ status: 'skipped' }, { status: 'verified' }] });
       expect(mocks.editSubjectRecord).toHaveBeenCalledOnce();
       expect(mocks.editSubjectRecord).toHaveBeenCalledWith('movie', '200', {
         status: 'do', rating: 4, comment: '追剧中', private: true
@@ -208,10 +212,27 @@ describe('mark commands', () => {
       mocks.ask.mockResolvedValueOnce('');
       mocks.editSubjectRecord.mockRejectedValueOnce(new Error('read-back mismatch'));
       const file = batchFile('[{"id":"100","status":"watched"},{"id":"200","status":"wish"}]');
-      await run(['edit', '--file', file, '--delay', '0'], false);
+      const receipt = file + '.receipt';
+      const remaining = file + '.remaining';
+      await run(['edit', '--file', file, '--delay', '0', '--receipt', receipt, '--remaining', remaining], false);
       expect(process.exitCode).toBe(1);
+      expect(JSON.parse(readFileSync(receipt, 'utf8'))).toMatchObject({
+        status: 'stopped', items: [{ id: '100', status: 'needs_check' }, { id: '200', status: 'not_attempted' }]
+      });
+      expect(JSON.parse(readFileSync(remaining, 'utf8'))).toEqual([{ id: '200', status: 'wish', private: true }]);
       expect(mocks.editSubjectRecord.mock.calls.map(([, id]) => id)).toEqual(['100']);
       expect(vi.mocked(console.error).mock.calls.flat().join(' ')).toContain('200');
+    });
+
+    it('does not overwrite the input or submit when the requested receipt path is already occupied', async () => {
+      setUp();
+      mocks.canPrompt.mockReturnValue(true);
+      const data = '[{"id":"100","status":"watched"}]';
+      const file = batchFile(data);
+      await run(['edit', '--file', file, '--receipt', file], false);
+      expect(process.exitCode).toBe(1);
+      expect(readFileSync(file, 'utf8')).toBe(data);
+      expect(mocks.ensureAuth).not.toHaveBeenCalled();
     });
 
     it('does not commit a public edit or removal on Enter', async () => {

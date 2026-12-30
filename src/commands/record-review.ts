@@ -8,7 +8,8 @@ import type { VerifiedAuthSession } from '../auth/index.js';
 import { subjectLabel } from '../ui/output.js';
 import { reviewRecords, type RecordDraft } from '../ui/record-editor.js';
 import { withSpinner } from '../ui/spinner.js';
-import { CliArgumentError } from '../utils/error.js';
+import { CliArgumentError, createErrorPayload } from '../utils/error.js';
+import { finishReview, type ReviewOutput } from './review-output.js';
 import { sleep } from '../utils/timing.js';
 
 export type Operation = 'patch' | 'comment' | 'remove' | 'editor';
@@ -40,7 +41,7 @@ function preview(before: SubjectRecord, patch: RecordPatch, operation: Operation
 
 /** Finish the entire read phase before allowing any change to be confirmed. */
 export async function runReview(items: WriteItem[], kind: SubjectKind, operation: Operation,
-  auth: VerifiedAuthSession, delaySeconds: number): Promise<void> {
+  auth: VerifiedAuthSession, delaySeconds: number, output: ReviewOutput): Promise<void> {
   const drafts: RecordDraft[] = [];
   const seen = new Set<string>();
   for (const [index, item] of items.entries()) {
@@ -56,6 +57,7 @@ export async function runReview(items: WriteItem[], kind: SubjectKind, operation
   }
   const confirmed = await reviewRecords(drafts, `${auth.accountName} (${auth.accountId})`, operation === 'editor');
   if (!confirmed.length) {
+    finishReview(output, drafts, confirmed, 0);
     console.log('未提交任何修改。');
     return;
   }
@@ -73,6 +75,7 @@ export async function runReview(items: WriteItem[], kind: SubjectKind, operation
         return editSubjectRecord(kind, before.id, patch, auth.cookies, options);
       });
     } catch (error) {
+      finishReview(output, drafts, confirmed, index, createErrorPayload(error, { command: 'edit' }).error.code);
       const remaining = confirmed.slice(index + 1).map(draft => draft.before.id);
       console.error(`已停止。请核对 ${label}；已完成 ${index} 条${remaining.length ? `，未尝试：${remaining.join('、')}` : ''}`);
       throw error;
@@ -80,6 +83,7 @@ export async function runReview(items: WriteItem[], kind: SubjectKind, operation
     const delay = nextDelayMs(index, confirmed.length, delaySeconds);
     if (delay) await sleep(delay);
   }
+  finishReview(output, drafts, confirmed, confirmed.length);
   const skipped = drafts.filter(draft => draft.skipped).length;
   console.log(`✓ 已${operation === 'remove' ? '取消标记' : '保存'} ${confirmed.length} 条${skipped ? `，跳过 ${skipped} 条` : ''}。`);
 }
