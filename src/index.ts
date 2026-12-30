@@ -3,6 +3,7 @@ import { Command, Help } from 'commander';
 import { createRequire } from 'node:module';
 import { registerBookCommands } from './commands/book.js';
 import { registerAgentCommands } from './commands/agent.js';
+import { registerCalendarCommand } from './commands/calendar.js';
 import { registerListCommands } from './commands/list.js';
 import { registerMovieCommands } from './commands/movie.js';
 import { registerCollectionCommands } from './commands/collection.js';
@@ -41,6 +42,7 @@ program
 
 // Registration order sets the order of the help groups.
 registerMovieCommands(program);
+registerCalendarCommand(program);
 const bookCommand = registerBookCommands(program);
 registerCollectionCommands(program, bookCommand);
 registerConfigCommand(program);

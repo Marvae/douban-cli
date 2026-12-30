@@ -38,6 +38,18 @@ douban book notes 2567698          # 读书笔记
 
 一次查多部作品，用 [resolve](scripting.md#批量核对片名和书名)。
 
+## 追剧日历
+
+```bash
+douban calendar --watching                 # 豆瓣「在看」里最近的 5 条
+douban calendar 26302614 --days 3          # 指定剧名或豆瓣 ID，不读取片单
+douban calendar --watching -n 3 --json     # 可用 --from YYYY-MM-DD 指定起始日
+```
+
+默认看今天起 7 天，按北京时间显示。`--watching` 和 `me` 使用同一用户，最多查 10 条。排期来自 [TVmaze](https://www.tvmaze.com/api)（[CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/)），查询会发送剧名和 TVmaze 条目 ID，不发送豆瓣账号、Cookie 或短评。
+
+豆瓣「更新至」是平台进度，不是个人看到的集数。日历按当季分集日期排，不按星期推算。空白日表示没有查到排期，不代表确定停更；会员加更以平台公告为准。匹配失败或分集时间缺失时保留已知信息，返回 `partial: true`，退出码为 `2`。
+
 ## 看片单、书单和豆列
 
 ```bash

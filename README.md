@@ -33,6 +33,7 @@ npx skills add Marvae/douban-cli --skill douban-cli
 登录后，还可以这样问：
 
 - 今晚就俩小时，帮我从豆瓣「想看」里挑一部吧。
+- 帮我看看豆瓣上正在追的剧，这周哪天有更新？
 - 帮我把豆瓣上的片单和书单备份一下，顺便看看我今年给了几个五星。
 - 这是我在微信读书看完的书，帮我补到豆瓣上。版本拿不准的先问我。
 
@@ -65,7 +66,7 @@ douban book export -o books.csv # 备份书单
 
 ## 使用文档
 
-- [查电影和书](docs/commands.md)：榜单、分集、海报、豆列
+- [查电影和书](docs/commands.md)：榜单、分集、海报、豆列、[追剧日历](docs/commands.md#追剧日历)（排期来自 TVmaze）
 - [登录、标记与备份](docs/account.md)：账号切换、私密短评、批量操作
 - [脚本和 Agent](docs/scripting.md)：匹配版本、翻页、处理不完整结果和限流
 
