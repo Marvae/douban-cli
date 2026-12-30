@@ -11,17 +11,8 @@ import {
 import type { SubjectKind } from './subject.js';
 import { sleep } from '../utils/timing.js';
 
-export interface SearchItem {
-  id: string;
-  title: string;
-  rating: string;
-  rating_count: number;
-  year?: string;
-  /** `tv` for series. */
+export interface SearchItem extends Omit<SubjectSearchResult, 'type' | 'subtitle'> {
   type?: 'movie' | 'tv';
-  url: string;
-  cover?: string;
-  /** card_subtitle, e.g. 中国大陆 / 剧情 / 陈凯歌 / 张国荣. */
   meta?: string;
 }
 
@@ -53,7 +44,7 @@ function parseSearchItem(kind: SubjectKind, item: unknown): SubjectSearchResult 
   const accepted = kind === 'movie' ? type === 'movie' || type === 'tv' : type === 'book';
   const { target } = item;
   const id = String(target.id ?? '');
-  const title = typeof target.title === 'string' ? normalizeTitle(target.title, kind) : '';
+  const title = normalizeTitle(target.title, kind);
   if (!accepted || !/^\d+$/.test(id) || !title) return null;
   const rating = isRecord(target.rating) ? target.rating : {};
   return {
@@ -64,7 +55,7 @@ function parseSearchItem(kind: SubjectKind, item: unknown): SubjectSearchResult 
     // Douban reports unrated titles as 0.
     rating: typeof rating.value === 'number' && rating.value > 0 ? rating.value.toFixed(1) : '-',
     rating_count: typeof rating.count === 'number' ? rating.count : 0,
-    subtitle: typeof target.card_subtitle === 'string' ? cleanText(target.card_subtitle) : '',
+    subtitle: cleanText(target.card_subtitle),
     cover: typeof target.cover_url === 'string' ? target.cover_url : undefined,
     url: `https://${kind}.douban.com/subject/${id}/`
   };

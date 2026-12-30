@@ -1,5 +1,5 @@
 import { HttpClient, type HtmlPage } from './http/client.js';
-import { HttpRequestError } from './http/errors.js';
+import { HttpRequestError, ResponseSchemaError } from './http/errors.js';
 
 export { HttpClient, type HtmlPage } from './http/client.js';
 export { HttpRequestError, ResponseSchemaError } from './http/errors.js';
@@ -69,6 +69,13 @@ export async function withOptionalSession<T>(
 
 export async function fetchJson<T>(url: string, headers: Record<string, string> = {}): Promise<T> {
   return httpClient.getJson<T>(url, headers);
+}
+
+/** Validate the envelope here; callers still have to narrow each field. */
+export async function fetchObject(url: string, headers: Record<string, string> = {}) {
+  const data = await fetchJson<unknown>(url, headers);
+  if (!isRecord(data)) throw new ResponseSchemaError('接口未返回有效对象', url);
+  return data;
 }
 
 export async function fetchHtml(url: string, headers: Record<string, string> = {}): Promise<string> {

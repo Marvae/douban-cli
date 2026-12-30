@@ -3,20 +3,19 @@ import {
   cleanText,
   fetchHtml,
   fetchJson,
+  fetchObject,
   HttpRequestError,
   isRecord,
   normalizeTitle,
   partialRead,
   readWarning,
   ResponseSchemaError,
-  type PartialRead,
   type SessionReadOptions
 } from './common.js';
 import {
   listSubjectCollection,
   resolveRecommendations,
-  subjectCover,
-  type SubjectRecommendation
+  subjectCover
 } from './subject.js';
 
 interface Subject {
@@ -42,73 +41,10 @@ export interface MovieVendor {
   payment: string;
 }
 
-export interface MovieDetail extends PartialRead {
-  id: string;
-  title: string;
-  year: string;
-  original_title: string;
-  cover: string;
-  trailers: Array<{ title: string; url: string }>;
-  rating: string;
-  rating_count?: number;
-  /** Why there is no rating, such as 暂无评分 or 尚未上映; empty when rated. */
-  rating_note: string;
-  directors: string[];
-  actors: string[];
-  genres: string[];
-  countries: string[];
-  durations: string[];
-  languages: string[];
-  aka: string[];
-  pubdate: string[];
-  comment_count: number;
-  review_count: number;
-  summary: string;
-  url: string;
-  /** "喜欢这部电影的人也喜欢"; empty when no source provides it. */
-  recommendations: SubjectRecommendation[];
-  /** Where to watch; empty when Douban lists none, which does not mean nowhere. */
-  vendors: MovieVendor[];
-  /** Douban's note on the platforms, such as 独播. */
-  vendor_note?: string;
-  type?: 'movie' | 'tv';
-  episodes_count?: number;
-  episodes_info?: string;
-}
-
-export interface NowShowingItem extends Subject {
-  release_date: string;
-  meta: string;
-}
-
-interface MobileMovieResponse {
-  type?: string;
-  title?: string;
-  year?: string | number;
-  original_title?: string;
-  intro?: string;
-  rating?: { value?: number; count?: number };
-  null_rating_reason?: unknown;
-  cover_url?: unknown;
-  pic?: unknown;
-  trailers?: unknown;
-  vendors?: unknown;
-  linewatches?: unknown;
-  vendor_desc?: unknown;
-  directors?: Array<{ name?: string }>;
-  actors?: Array<{ name?: string }>;
-  genres?: string[];
-  countries?: string[];
-  durations?: string[];
-  languages?: string[];
-  aka?: string[];
-  pubdate?: string[];
-  comment_count?: number;
-  review_count?: number;
-  episodes_count?: number;
-  episodes_info?: string;
-  url?: string;
-}
+export type MovieDetail = Awaited<ReturnType<typeof getMovieDetail>>;
+export type EpisodeDetail = Awaited<ReturnType<typeof getEpisode>>;
+export type Top250Item = Awaited<ReturnType<typeof getTop250>>[number];
+export type NowShowingItem = Awaited<ReturnType<typeof getNowShowing>>[number];
 
 export interface ComingItem {
   id: string;
@@ -139,8 +75,8 @@ function doubanScore(value: unknown): string {
 
 const MOBILE_API = 'https://m.douban.com/rexxar/api/v2';
 
-function personNames(people: MobileMovieResponse['directors']): string[] {
-  return Array.isArray(people) ? normalizeArrayField(people.map(person => person?.name)) : [];
+function personNames(people: unknown): string[] {
+  return Array.isArray(people) ? normalizeArrayField(people.filter(isRecord).map(person => person.name)) : [];
 }
 
 function positiveInt(value: unknown): number | undefined {
@@ -170,7 +106,7 @@ export function parseMovieVendors(vendors: unknown, linewatches: unknown): Movie
 }
 
 /** Movie or series detail from the mobile API; series take their episode count from the TV endpoint. */
-export async function getMovieDetail(id: string, { media = false } = {}): Promise<MovieDetail> {
+export async function getMovieDetail(id: string, { media = false } = {}) {
   const movieId = id.trim();
   if (!/^\d+$/.test(movieId)) throw new Error('电影 ID 必须是纯数字');
 
@@ -178,18 +114,19 @@ export async function getMovieDetail(id: string, { media = false } = {}): Promis
   const headers = { Referer: `https://m.douban.com/movie/subject/${movieId}/` };
   const warnings: string[] = [];
   const [data, recommendations] = await Promise.all([
-    fetchJson<MobileMovieResponse>(url, headers),
+    fetchObject(url, headers),
     resolveRecommendations('movie', movieId, [], { media, warnings })
   ]);
-  const title = normalizeTitle(data?.title ?? '');
+  const title = normalizeTitle(data.title);
   if (!title) throw new ResponseSchemaError('电影详情接口未返回标题', url);
 
-  const rating = data.rating?.value;
-  const votes = data.rating?.count;
-  const detail: MovieDetail = {
+  const { value: rating, count: votes } = isRecord(data.rating) ? data.rating : {};
+  const rated = typeof rating === 'number' && rating > 0;
+  const vendorNote = cleanText(data.vendor_desc);
+  const detail = {
     id: movieId,
     title,
-    type: data.type === 'tv' ? 'tv' : 'movie',
+    type: data.type === 'tv' ? 'tv' as const : 'movie' as const,
     year: cleanText(String(data.year ?? '')),
     original_title: normalizeTitle(data.original_title ?? ''),
     cover: subjectCover(data) ?? '',
@@ -200,11 +137,9 @@ export async function getMovieDetail(id: string, { media = false } = {}): Promis
       return [{ title, url: `${BASE}/trailer/${item.id}/` }];
     }) : [],
     // Douban reports unrated titles as 0.
-    rating: typeof rating === 'number' && rating > 0 ? rating.toFixed(1) : '-',
+    rating: rated ? rating.toFixed(1) : '-',
     rating_count: typeof votes === 'number' && Number.isSafeInteger(votes) && votes >= 0 ? votes : undefined,
-    rating_note: !(typeof rating === 'number' && rating > 0) && typeof data.null_rating_reason === 'string'
-      ? cleanText(data.null_rating_reason)
-      : '',
+    rating_note: rated ? '' : cleanText(data.null_rating_reason),
     directors: personNames(data.directors),
     actors: personNames(data.actors),
     genres: normalizeArrayField(data.genres),
@@ -219,14 +154,14 @@ export async function getMovieDetail(id: string, { media = false } = {}): Promis
     url: `${BASE}/subject/${movieId}/`,
     recommendations,
     vendors: parseMovieVendors(data.vendors, data.linewatches),
-    ...(typeof data.vendor_desc === 'string' && cleanText(data.vendor_desc) ? { vendor_note: cleanText(data.vendor_desc) } : {}),
+    ...(vendorNote && { vendor_note: vendorNote }),
     episodes_count: positiveInt(data.episodes_count),
     episodes_info: cleanText(data.episodes_info ?? '') || undefined
   };
 
   if (detail.type === 'tv' && !detail.episodes_count) {
     try {
-      const tv = await fetchJson<MobileMovieResponse>(`${MOBILE_API}/tv/${movieId}`, headers);
+      const tv = await fetchObject(`${MOBILE_API}/tv/${movieId}`, headers);
       detail.episodes_count = positiveInt(tv.episodes_count);
       detail.episodes_info = cleanText(tv.episodes_info ?? '') || detail.episodes_info;
     } catch (error) {
@@ -234,26 +169,6 @@ export async function getMovieDetail(id: string, { media = false } = {}): Promis
     }
   }
   return { ...detail, ...partialRead(warnings) };
-}
-
-/** One episode of a series. Douban's episode data is edited by users and often incomplete. */
-export interface EpisodeDetail {
-  /** The series. */
-  id: string;
-  title: string;
-  episodes_count?: number;
-  episode: {
-    number: number;
-    /** 本集中文名. */
-    title: string | null;
-    /** 本集原名: only on the desktop page, which needs a login, so null without one. */
-    original_title: string | null;
-    broadcast_date: string | null;
-    summary: string | null;
-    url: string;
-  };
-  partial: boolean;
-  warnings: string[];
 }
 
 /** 本集原名 from the desktop episode page; null when Douban has none (“暂无，欢迎添加”). */
@@ -270,7 +185,7 @@ export function parseEpisodeOriginalTitle(html: string, url: string): string | n
  * One episode from the mobile API, which has everything but the original title.
  * That comes from the desktop page, read only with a session the caller passes.
  */
-export async function getEpisode(id: string, number: number, options: SessionReadOptions = {}): Promise<EpisodeDetail> {
+export async function getEpisode(id: string, number: number, options: SessionReadOptions = {}) {
   const seriesId = id.trim();
   if (!/^\d+$/.test(seriesId)) throw new Error('剧集 ID 必须是纯数字');
   if (!Number.isInteger(number) || number <= 0) throw new Error('集数必须是正整数');
@@ -278,11 +193,11 @@ export async function getEpisode(id: string, number: number, options: SessionRea
   const headers = { Referer: `https://m.douban.com/movie/subject/${seriesId}/` };
   // The episode rides along with the discussions filtered to it.
   const episodeUrl = `${MOBILE_API}/tv/${seriesId}/forum_topics?start=0&count=1&episode=${number}`;
-  let series: MobileMovieResponse;
+  let series: Record<string, unknown>;
   let topics: unknown;
   try {
     [series, topics] = await Promise.all([
-      fetchJson<MobileMovieResponse>(`${MOBILE_API}/tv/${seriesId}`, headers),
+      fetchObject(`${MOBILE_API}/tv/${seriesId}`, headers),
       fetchJson<unknown>(episodeUrl, headers)
     ]);
   } catch (error) {
@@ -406,22 +321,7 @@ export const GENRES: Record<string, number> = {
   '武侠': 29, '古装': 30, '运动': 18, '黑色电影': 31
 };
 
-/**
- * Get Top250
- */
-export interface Top250Item {
-  id: string;
-  rank: number;
-  title: string;
-  year: string;
-  rating: string;
-  director: string;
-  /** One-line tagline; the mobile list has it for only some titles. */
-  quote: string;
-  url: string;
-}
-
-export async function getTop250(start = 0, limit = 25, warnings?: string[]): Promise<Top250Item[]> {
+export async function getTop250(start = 0, limit = 25, warnings?: string[]) {
   if (!Number.isInteger(start) || start < 0) throw new Error('start 必须是非负整数');
   if (!Number.isInteger(limit) || limit <= 0) return [];
   const items = await listSubjectCollection('movie', 'movie_top250', start, Math.min(limit, 250 - start), warnings);
@@ -476,7 +376,7 @@ export async function getComing(limit = 20): Promise<ComingItem[]> {
  * Movies now showing nationwide, from the public mobile collection. The
  * city-specific cinema pages require verification for anonymous clients.
  */
-export async function getNowShowing(limit = 20, warnings?: string[]): Promise<NowShowingItem[]> {
+export async function getNowShowing(limit = 20, warnings?: string[]) {
   if (!Number.isInteger(limit) || limit <= 0) return [];
   const items = await listSubjectCollection('movie', 'movie_showing', 0, limit, warnings);
   return items.map(({ id, title, rating, release_date, meta, url, cover }) => (

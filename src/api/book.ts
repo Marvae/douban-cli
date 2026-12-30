@@ -4,80 +4,29 @@ import {
   cleanText,
   fetchHtml,
   fetchHtmlPage,
-  fetchJson,
+  fetchObject,
   HttpRequestError,
   isRecord,
   partialRead,
   readWarning,
-  ResponseSchemaError,
-  type PartialRead
+  ResponseSchemaError
 } from './common.js';
 import { parseBookDetailHtml, parseBookMediaList, type ParsedBookDetail, type ParsedBookListItem } from './book-parsers.js';
 import { searchSubjects, type SearchReadOptions } from './search.js';
 import {
   listSubjectCollection,
   readPostPage,
-  resolveRecommendations,
-  type SubjectPaginatedResult,
-  type SubjectRecommendation
+  resolveRecommendations
 } from './subject.js';
 
 export type BookItem = ParsedBookListItem;
 
-export interface BookSearchItem extends BookItem {
-  year?: string;
-}
-
-export interface BookSeries {
-  title: string;
-  url: string;
-  total?: number;
-}
+export type BookSearchItem = BookItem & { year?: string };
+export type BookDetail = Awaited<ReturnType<typeof getBookInfo>>;
+export type BookSeries = { title: string; url: string; total?: number };
+export type BookNoteItem = Awaited<ReturnType<typeof getBookNotes>>['items'][number];
 
 type BookCount = 'rating_count' | 'comment_count' | 'review_count' | 'annotation_count';
-
-export interface BookDetail extends PartialRead {
-  missing?: (BookCount | 'has_ebook')[];
-  id: string;
-  title: string;
-  original_title: string;
-  rating: string;
-  rating_count: number;
-  rating_distribution: number[];
-  author: string;
-  translator: string[];
-  publisher: string;
-  producer: string[];
-  pubdate: string;
-  subtitle: string;
-  pages: string;
-  price: string;
-  binding: string;
-  isbn: string;
-  comment_count: number;
-  review_count: number;
-  annotation_count: number;
-  tags: string[];
-  summary: string;
-  author_intro: string;
-  catalog: string;
-  cover: string;
-  series: BookSeries | null;
-  has_ebook: boolean;
-  url: string;
-  /** "喜欢读这本书的人也喜欢"; empty when the page block is unavailable. */
-  recommendations: SubjectRecommendation[];
-}
-
-export interface BookNoteItem {
-  id: string;
-  user: string;
-  chapter: string;
-  page: number | null;
-  content: string;
-  time: string;
-  url: string;
-}
 
 export const BOOK_CHART_CATEGORIES = {
   '全部': '',
@@ -203,35 +152,6 @@ export async function searchBooks(
   }));
 }
 
-interface MobileBookResponse {
-  title?: string;
-  original_title?: string;
-  rating?: { value?: number; count?: number };
-  author?: unknown;
-  translator?: unknown;
-  press?: unknown;
-  publisher?: unknown;
-  producers?: unknown;
-  pubdate?: unknown;
-  subtitle?: unknown;
-  book_subtitle?: unknown;
-  pages?: unknown;
-  price?: unknown;
-  comment_count?: number;
-  review_count?: number;
-  annotation_count?: number;
-  tags?: unknown;
-  intro?: string;
-  summary?: string;
-  author_intro?: string;
-  catalog?: string;
-  cover_url?: string;
-  pic?: { large?: string; normal?: string } | string;
-  book_series?: { title?: string; url?: string; total_number?: number };
-  has_ebook?: boolean;
-  url?: string;
-}
-
 async function fetchBookHtmlDetail(bookId: string): Promise<ParsedBookDetail> {
   const html = await fetchHtml(`${BOOK_BASE}/subject/${bookId}/`, { Referer: BOOK_BASE });
   return parseBookDetailHtml(html);
@@ -239,11 +159,8 @@ async function fetchBookHtmlDetail(bookId: string): Promise<ParsedBookDetail> {
 
 async function getBookTags(bookId: string): Promise<string[]> {
   const url = `https://m.douban.com/rexxar/api/v2/book/${bookId}/tags`;
-  const data = await fetchJson<unknown>(
-    url,
-    { Referer: `https://m.douban.com/book/subject/${bookId}/` }
-  );
-  if (!isRecord(data) || !('tags' in data)) {
+  const data = await fetchObject(url, { Referer: `https://m.douban.com/book/subject/${bookId}/` });
+  if (!('tags' in data)) {
     throw new ResponseSchemaError('图书标签接口返回格式异常', url);
   }
   return normalizeList(data.tags);
@@ -253,13 +170,13 @@ async function getBookTags(bookId: string): Promise<string[]> {
  * Get book detail from independent mobile, HTML, and tags sources. Any one of
  * the detail sources may fail without preventing the other from succeeding.
  */
-export async function getBookInfo(id: string, page?: ParsedBookDetail): Promise<BookDetail> {
+export async function getBookInfo(id: string, page?: ParsedBookDetail) {
   const bookId = id.trim();
   if (!/^\d+$/.test(bookId)) throw new Error('书籍 ID 必须是纯数字');
 
   const url = `${BOOK_BASE}/subject/${bookId}/`;
   const [mobileResult, htmlResult, tagsResult] = await Promise.allSettled([
-    fetchJson<MobileBookResponse>(`https://m.douban.com/rexxar/api/v2/book/${bookId}`, {
+    fetchObject(`https://m.douban.com/rexxar/api/v2/book/${bookId}`, {
       Referer: `https://m.douban.com/book/subject/${bookId}/`
     }),
     page ?? fetchBookHtmlDetail(bookId),
@@ -291,7 +208,7 @@ export async function getBookInfo(id: string, page?: ParsedBookDetail): Promise<
 
   // Keep the existing numeric/boolean JSON fields for scripts, but identify
   // placeholders. A real zero must take precedence over a stale HTML count.
-  const missing: NonNullable<BookDetail['missing']> = [];
+  const missing: (BookCount | 'has_ebook')[] = [];
   function count(key: BookCount, value: unknown, fallback?: number): number {
     const result = normalizeCount(value) ?? fallback;
     if (result === undefined) missing.push(key);
@@ -302,25 +219,21 @@ export async function getBookInfo(id: string, page?: ParsedBookDetail): Promise<
   const mobileTranslator = normalizeList(mobile?.translator);
   const mobileProducer = normalizeList(mobile?.producers);
   const mobileTags = normalizeList(mobile?.tags);
-  const mobilePic = typeof mobile?.pic === 'string'
-    ? mobile.pic
-    : mobile?.pic?.large || mobile?.pic?.normal || '';
-  const mobileSeries = mobile?.book_series?.title
-    ? {
-      title: cleanText(mobile.book_series.title),
-      url: cleanText(mobile.book_series.url || ''),
-      total: normalizeCount(mobile.book_series.total_number) || undefined
-    }
-    : null;
+  const pic = mobile?.pic;
+  const mobilePic = isRecord(pic) ? pic.large || pic.normal : pic;
+  const series = mobile?.book_series;
+  const mobileSeries: BookSeries | null = isRecord(series) && series.title ? {
+    title: cleanText(series.title), url: cleanText(series.url),
+    total: normalizeCount(series.total_number) || undefined
+  } : null;
+  const rating = isRecord(mobile?.rating) ? mobile.rating : {};
 
   return {
     id: bookId,
     title,
     original_title: cleanText(mobile?.original_title || '') || html?.original_title || '-',
-    rating: typeof mobile?.rating?.value === 'number' && mobile.rating.value > 0
-      ? mobile.rating.value.toFixed(1)
-      : html?.rating || '-',
-    rating_count: count('rating_count', mobile?.rating?.count, html?.rating_count),
+    rating: typeof rating.value === 'number' && rating.value > 0 ? rating.value.toFixed(1) : html?.rating || '-',
+    rating_count: count('rating_count', rating.count, html?.rating_count),
     rating_distribution: html?.rating_distribution || [],
     author: mobileAuthor.length > 0 ? mobileAuthor.join(' / ') : html?.author || '-',
     translator: mobileTranslator.length > 0 ? mobileTranslator : html?.translator || [],
@@ -341,7 +254,7 @@ export async function getBookInfo(id: string, page?: ParsedBookDetail): Promise<
     author_intro: cleanText(mobile?.author_intro || '') || html?.author_intro || '-',
     catalog: cleanText(mobile?.catalog || '') || html?.catalog || '-',
     cover: cleanText(mobile?.cover_url || mobilePic) || html?.cover || '',
-    series: mobileSeries || (html?.series ? { ...html.series } : null),
+    series: mobileSeries ?? html?.series ?? null,
     has_ebook: mobile?.has_ebook === true,
     url: cleanText(mobile?.url || '') || url,
     recommendations,
@@ -349,11 +262,7 @@ export async function getBookInfo(id: string, page?: ParsedBookDetail): Promise<
   };
 }
 
-export async function getBookNotes(
-  bookId: string,
-  start = 0,
-  limit = 20
-): Promise<SubjectPaginatedResult<BookNoteItem>> {
+export async function getBookNotes(bookId: string, start = 0, limit = 20) {
   return readPostPage('book', bookId, 'annotations', start, limit, (row, post) => {
     const chapter = cleanText(row.chapter) || cleanText(row.title);
     const content = cleanParagraphs(row.abstract);

@@ -1,5 +1,5 @@
 import { cleanText, extractField } from './common.js';
-import { parseSubjectRecommendations, type SubjectRecommendation } from './subject.js';
+import { parseSubjectRecommendations } from './subject.js';
 
 export interface ParsedBookListItem {
   id: string;
@@ -14,32 +14,7 @@ export interface ParsedBookListItem {
   tags?: string[];
 }
 
-export interface ParsedBookDetail {
-  title?: string;
-  original_title?: string;
-  rating?: string;
-  rating_count?: number;
-  comment_count?: number;
-  review_count?: number;
-  rating_distribution?: number[];
-  author?: string;
-  translator?: string[];
-  publisher?: string;
-  producer?: string[];
-  pubdate?: string;
-  subtitle?: string;
-  pages?: string;
-  price?: string;
-  binding?: string;
-  isbn?: string;
-  series?: { title: string; url: string };
-  tags?: string[];
-  summary?: string;
-  author_intro?: string;
-  catalog?: string;
-  cover?: string;
-  recommendations?: SubjectRecommendation[];
-}
+export type ParsedBookDetail = Partial<ReturnType<typeof parseBookDetailHtml>>;
 
 function parseCount(value: string): number {
   const normalized = cleanText(value).replace(/[，,]/g, '');
@@ -118,7 +93,7 @@ function extractSection(html: string, heading: string): string {
   return match ? cleanText(match[1]) : '';
 }
 
-export function parseBookDetailHtml(html: string): ParsedBookDetail {
+export function parseBookDetailHtml(html: string) {
   const titleMatch = html.match(/<span\s+property=["']v:itemreviewed["'][^>]*>([\s\S]*?)<\/span>/i);
   const ratingMatch = html.match(/<strong[^>]*property=["']v:average["'][^>]*>([\s\S]*?)<\/strong>/i)
     || html.match(/<strong[^>]*class=["'][^"']*rating_num[^"']*["'][^>]*>([\s\S]*?)<\/strong>/i);
