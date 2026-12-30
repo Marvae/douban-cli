@@ -62,7 +62,7 @@ douban comments 沙丘 -n 10             # 热门短评
 douban book info 9787536692930         # 书名、ISBN 或 ID
 douban list 240962                     # 读取豆列
 
-douban login                           # 读取浏览器里已有的豆瓣登录
+douban login                           # 跟随系统默认浏览器，无需指定浏览器
 douban export -o my-movies.json        # 备份自己的看过/想看/在看（书单用 book export）
 douban book mark 2567698 --read --dry-run   # 先预览，确认后去掉 --dry-run
 ```
@@ -83,7 +83,8 @@ douban book mark 2567698 --read --dry-run   # 先预览，确认后去掉 --dry-
 ## 安全与隐私
 
 - 修改记录时只改你指定的内容，原有评分、标签和“仅自己可见”都会保留，也不会发到广播。
-- 公开查询不读取 Cookie。登录只保存豆瓣登录所需的两项，按本机身份加密存放，30 天后失效，`douban logout` 立即删除。
+- 只有显式运行 `douban login` 才会读取浏览器登录。搜索、按名称查询、读取收藏和剧集原名等会复用 CLI 已保存的登录态。只保存豆瓣登录所需的两项 Cookie，按本机身份加密存放，30 天后失效，`douban logout` 立即删除。
+- 导出不完整时，另存为 `*.partial.json` 等文件，退出码为 `2`，不覆盖指定的备份文件。
 - 非官方工具，请控制请求频率。被限流时它会明确告诉你，而不是返回空结果。
 
 ## 开发

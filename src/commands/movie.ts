@@ -378,7 +378,7 @@ export function registerMovieCommands(program: Command): void {
   program
     .command('search <keyword>')
     .helpGroup('电影:')
-    .description('搜索电影和剧集')
+    .description('搜索电影和剧集（关键词不能为空，已登录时复用本地登录态）')
     .option('-s, --start <n>', '起始偏移', '0')
     .option('-n, --limit <n>', '返回数量', '20')
     .option('--json', '以 JSON 输出')
@@ -387,6 +387,7 @@ export function registerMovieCommands(program: Command): void {
       target: `关键词: ${String(args[0] || '未指定')}`,
       suggestion: '可尝试：douban search 沙丘'
     }), async (keyword, opts) => {
+      if (!keyword.trim()) throw new CliArgumentError('搜索关键词不能为空');
       const start = parseNonNegativeInt(opts.start, '--start', 0);
       const limit = parsePositiveInt(opts.limit, '--limit', 20);
       const warnings: string[] = [];

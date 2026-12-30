@@ -154,13 +154,17 @@ async function runExport(
     }
   }
   printWarnings(sections.flatMap((section) => section.warnings));
-  secureAtomicWriteFile(outputPath, serializeCollection(format, kind, userId, sections));
+  const partial = sections.some((section) => section.partial);
+  const { dir, name, ext } = path.parse(outputPath);
+  const destination = partial ? path.join(dir, `${name}.partial${ext}`) : outputPath;
+  secureAtomicWriteFile(destination, serializeCollection(format, kind, userId, sections));
+  if (partial) process.exitCode = 2;
 
   const count = sections.reduce((sum, section) => sum + section.items.length, 0);
   const breakdown = sections.map((section) => `${STATUS_LABELS[kind][section.status]} ${section.items.length}`).join(' · ');
-  console.log(sections.some((section) => section.partial)
-    ? `⚠️ 已写入 ${count} 条（${breakdown}）到 ${outputPath}；结果不完整，请查看上方提示`
-    : `✅ 已导出 ${count} 条（${breakdown}）到 ${outputPath}`);
+  console.log(partial
+    ? `⚠️ 结果不完整，已另存 ${count} 条（${breakdown}）到 ${destination}；未覆盖 ${outputPath}`
+    : `✅ 已导出 ${count} 条（${breakdown}）到 ${destination}`);
 }
 
 function calcStats(items: UserCollectionItem[], year: number): { year: number; total: number; byMonth: number[]; avgScore: string } {
@@ -232,7 +236,7 @@ function registerKind(parent: Command, kind: SubjectKind): void {
     .command('export [userId]')
     .helpGroup(group)
     .description(`导出${list}（默认导出自己的${labels.collect}/${labels.wish}/${labels.do}）`)
-    .requiredOption('-o, --output <path>', '输出文件路径（.json、.csv 或 .md）')
+    .requiredOption('-o, --output <path>', '输出文件路径（.json、.csv 或 .md）；不完整时另存为 *.partial.*，退出码 2')
     .option('-f, --format <format>', '格式：json、csv、markdown（默认按扩展名推断）')
     .option('--wish', `只导出“${labels.wish}”`)
     .option(`${inProgressFlag}`, `只导出“${labels.do}”`)

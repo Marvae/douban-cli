@@ -146,6 +146,22 @@ describe('partial rating and collection data', () => {
     expect(page.items[0]).toMatchObject({ kind: 'movie', rating: 4, comment: '短评 1' });
   });
 
+  it.each([
+    { next: 2, ids: [2, 3], total: 4, warning: '重复' },
+    { next: 3, ids: [4], total: 4, warning: '预计读取 4 条' },
+    { next: 2, ids: [3], total: 3, warning: '收藏总数' }
+  ])('reports incomplete coverage across collection pages: $warning', async ({ next, ids, total, warning }) => {
+    const rows = (values: number[]) => values.map((id) => `<li class="item"><a href="/subject/${id}/">电影 ${id}</a></li>`).join('');
+    vi.stubGlobal('fetch', vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(htmlResponse(`<span class="subject-num">1-2 / 4</span>${rows([1, 2])}
+        <span class="next"><a href="?start=${next}">后页</a></span>`))
+      .mockResolvedValueOnce(htmlResponse(`<span class="subject-num">${next + 1}-${total} / ${total}</span>${rows(ids)}`)));
+    const result = await getUserCollectionPage({ kind: 'movie', userId: 'tester', status: 'wish', count: 10 });
+    expect(result.items).toHaveLength(3);
+    expect(result.partial).toBe(true);
+    expect(result.warnings).toContainEqual(expect.stringContaining(warning));
+  });
+
   it('supports book collection pages', async () => {
     const fetchMock = vi.fn(async (_input: string | URL | Request) => {
       void _input;

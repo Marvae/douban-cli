@@ -153,19 +153,15 @@ describe('collection and config commands', () => {
     expect(lstatSync(configPath).mode & 0o777).toBe(0o600);
   });
 
-  it('drops a damaged remembered login and keeps a valid one across user changes', async () => {
+  it('keeps the configured user but ignores legacy login preferences', async () => {
     const { storageDirectory } = useTempStorage();
     const log = vi.spyOn(console, 'log').mockImplementation(() => undefined);
     const configPath = path.join(storageDirectory, 'config.json');
 
     await createProgram().parseAsync(['node', 'douban', 'config', '--user', 'alice', '--json']);
-    writeFileSync(configPath, JSON.stringify({ user: 'alice', login: 'broken' }), { mode: 0o600 });
+    writeFileSync(configPath, JSON.stringify({ user: 'alice', login: { browser: 'arc', profile: 'Profile 2' } }), { mode: 0o600 });
     await createProgram().parseAsync(['node', 'douban', 'config', '--json']);
     expect(JSON.parse(String(log.mock.calls.at(-1)?.[0]))).toEqual({ user: 'alice' });
-
-    writeFileSync(configPath, JSON.stringify({ user: 'alice', login: { browser: 'arc', profile: 'Profile 2' } }), { mode: 0o600 });
-    await createProgram().parseAsync(['node', 'douban', 'config', '--user', 'bob', '--json']);
-    expect(JSON.parse(readFileSync(configPath, 'utf8'))).toEqual({ user: 'bob', login: { browser: 'arc', profile: 'Profile 2' } });
   });
 
   it('migrates the legacy config after validating the new copy', async () => {

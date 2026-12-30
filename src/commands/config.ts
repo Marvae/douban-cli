@@ -27,9 +27,6 @@ export function registerConfigCommand(program: Command): void {
         console.log(JSON.stringify(current, null, 2));
       } else {
         console.log(`\n⚙️  配置文件: ${resolveCliStoragePaths().configPath}`);
-        if (current.login) {
-          console.log(`登录浏览器: ${current.login.browser}${current.login.profile ? ` (${current.login.profile})` : ''}`);
-        }
         if (current.user) {
           console.log(`默认用户 ID: ${current.user}`);
           console.log('可直接运行: douban me');

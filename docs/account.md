@@ -9,22 +9,24 @@ douban login
 douban whoami
 ```
 
-`login` 读取你浏览器里已有的豆瓣登录（只取 `dbcl2` / `ck`），确认账号后加密保存到本机。默认使用系统默认浏览器；浏览器里还没登录豆瓣或登录已失效时，会先问你要不要打开登录页。
+直接运行 `douban login` 即可。每次登录都跟随当前系统默认浏览器，不沿用上次的浏览器或配置目录。`--browser` 只覆盖本次选择。无法识别或不支持默认浏览器时，CLI 会提示你手动指定，不会扫描其他浏览器。
+
+`login` 会先显示选中的浏览器。网页已经登录就按回车；需要登录时输入 `o` 打开登录页，完成后再按回车。CLI 只读取一次登录信息（只取 `dbcl2` / `ck`），验证账号后加密保存到本机。没读到登录信息不等于网页未登录，CLI 不会自动重新打开网页或反复请求授权。
 
 ```bash
-douban login --browser arc                         # 指定浏览器：chrome、edge、firefox、safari、arc
+douban login --browser firefox                     # 临时指定：chrome、edge、firefox，macOS 还支持 safari、dia
 douban login --browser chrome --profile "Profile 2"
 douban login --open                                # 直接打开豆瓣登录页，不再询问
 douban login --cookie-timeout 120                  # 钥匙串授权较慢时延长等待（1-300 秒，默认 60）
 ```
 
 - 需要在交互式终端里运行。
-- 刚在浏览器里登录完，浏览器可能要过几十秒才把登录存下来。macOS 上 Chrome、Edge、Arc 的默认配置会自动等它保存（最多 35 秒）再读取；其他浏览器或配置会提示你稍等后按回车再试。
-- macOS 读取 Chrome、Edge、Arc 的登录时会弹出钥匙串授权，通常每次登录只弹一次；浏览器里的登录已失效、需要重新登录后再读时会再弹一次。选“允许”即可；“始终允许”以后不再询问，但本机其他程序也能借此读取这个浏览器的 Cookie。
-- Safari 和 Arc 仅支持 macOS。读取 Safari 需要在“系统设置 → 隐私与安全性 → 完全磁盘访问权限”中允许你的终端。
-- `--profile` 需要同时指定 `--browser`，且不能与 `--open` 同用。
+- macOS 上使用 Chrome、Edge、Dia 的默认配置时，CLI 先只读检查是否有豆瓣登录记录，不请求钥匙串授权。已知没有记录时，登录后按回车会等待浏览器保存（最多 35 秒），超时直接退出，不申请授权。记录存在不代表仍有效，要经豆瓣验证才能确认。若浏览器配置无法预检，请自行确认网页已登录后再按回车。
+- macOS 上 Chrome、Edge、Dia 在一次读取中仍可能触发多个系统钥匙串弹窗。请按需确认，不建议为了减少弹窗而选择“始终允许”。如果网页已经登录但 CLI 读不到，请先确认选择的浏览器和配置是否正确，不必反复授权。
+- Safari 和 Dia 仅支持 macOS。读取 Safari 需要在“系统设置 → 隐私与安全性 → 完全磁盘访问权限”中允许你的终端。
+- `--profile` 需要同时指定 `--browser`，且不能与 `--open` 同用。选择了配置目录时，请自行打开对应的浏览器窗口登录。
 - 最终保存的账号以验证结果为准，可用 `douban whoami` 确认。
-- 会记住上次用的浏览器；下次直接 `douban login` 即可，换浏览器时加 `--browser`。
+- Arc 桌面版已停用，旧配置中的浏览器偏好会被忽略，不影响已保存的豆瓣登录态。
 
 读取浏览器失败时，可以手动导入（二选一，不会自动切换）：
 
@@ -76,7 +78,8 @@ douban book export USER_ID --reading -o reading.csv   # 别人的在读书单
 - 不写用户 ID 时，统计和导出的是 `config --user` 指定的用户或当前登录账号。会自动复用本地登录态，所以“仅自己可见”的条目也会包含在内，分享文件前请检查。
 - 导出默认包含三种状态；`--wish`、`--doing`（图书是 `--reading`）只导出其中一种。格式按 `-o` 的扩展名选择 `.json`、`.csv` 或 `.md`，也可以用 `--format` 指定。
 - `-n` 是每种状态最多读取的条数（默认 1000，上限 3000）；读满时会提示还有更多。每页请求之间默认等 1 秒（`--delay`）。
-- 后续页面或状态读取失败时，会保留已经取得的数据，在 stderr 告警，JSON 里写入 `metadata.partial` 和 `metadata.warnings`。
+- **不完整的导出不会覆盖指定文件。** 后续页面读取失败、跨页重复、登录失效退回匿名读取，或 `--limit` 截断记录时，已取得的数据另存到同目录，例如 `movies.json` → `movies.partial.json`、`books.csv` → `books.partial.csv`。即使是第一次导出，也只写这个文件。错误详情见 stderr；JSON 还包含 `metadata.partial` 和 `metadata.warnings`。
+- 退出码 `0` 表示完整导出，`2` 表示已另存部分结果，`1` 表示失败。若第一页就读取失败，不写文件。
 
 ## 关注与退出
 

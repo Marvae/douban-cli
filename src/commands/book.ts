@@ -14,7 +14,7 @@ import {
   type BookItem
 } from '../api/book.js';
 import { getOptionalSessionCookies } from '../auth/index.js';
-import { printWarnings, withErrorHandler } from '../utils/error.js';
+import { CliArgumentError, printWarnings, withErrorHandler } from '../utils/error.js';
 import {
   getPageRange,
   pageToOffset,
@@ -154,7 +154,7 @@ export function registerBookCommands(program: Command): Command {
 
   book
     .command('search <keyword>')
-    .description('搜索图书（书名、作者或 ISBN）')
+    .description('搜索图书（书名、作者或 ISBN，已登录时复用本地登录态）')
     .option('-s, --start <n>', '起始偏移', '0')
     .option('-n, --limit <n>', '返回数量', '20')
     .option('--json', '以 JSON 输出')
@@ -163,6 +163,7 @@ export function registerBookCommands(program: Command): Command {
       target: `关键词: ${String(args[0])}`,
       suggestion: '可尝试：douban book search 三体 -n 20'
     }), async (keyword, opts) => {
+      if (!keyword.trim()) throw new CliArgumentError('搜索关键词不能为空');
       const start = parseNonNegativeInt(opts.start, '--start', 0);
       const limit = parsePositiveInt(opts.limit, '--limit', 20);
       const warnings: string[] = [];

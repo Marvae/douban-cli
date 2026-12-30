@@ -1,7 +1,6 @@
 // Finding the default browser and opening the Douban login page.
 import { spawnSync } from 'node:child_process';
 import { type BrowserName, type LoginOptions, normalizeBrowserSource } from './browser-cookies.js';
-import { asObject } from './cookies.js';
 
 // The login form, which then lands on the account page. The account page alone only says
 // "no permission" when signed out. The redirect target stays unencoded: cmd's `start` would
@@ -13,87 +12,53 @@ interface LoginLaunchCommand {
 }
 const MAC_BROWSER_BUNDLE_IDS: Record<BrowserName, string> = {
   chrome: 'com.google.Chrome',
-  arc: 'company.thebrowser.Browser',
+  dia: 'company.thebrowser.dia',
   edge: 'com.microsoft.edgemac',
   firefox: 'org.mozilla.firefox',
   safari: 'com.apple.Safari'
 };
 export function browserFromSystemIdentifier(identifier: string): BrowserName | undefined {
-  const normalized = identifier.trim().toLowerCase();
-  if (!normalized) return undefined;
-  if (normalized.includes('company.thebrowser') || normalized.includes('arc')) return 'arc';
-  if (normalized.includes('google.chrome') || normalized.includes('chromehtml')) return 'chrome';
-  if (normalized.includes('microsoft.edge') || normalized.includes('msedge')) return 'edge';
-  if (normalized.includes('mozilla.firefox') || normalized.includes('firefox')) return 'firefox';
-  if (normalized.includes('apple.safari') || normalized.includes('safari')) return 'safari';
+  const id = identifier.trim().toLowerCase().replace(/\.desktop$/, '');
+  // Match the app, not the vendor: Arc and Dia share the same bundle prefix.
+  for (const browser of Object.keys(MAC_BROWSER_BUNDLE_IDS) as BrowserName[]) {
+    if (id === MAC_BROWSER_BUNDLE_IDS[browser].toLowerCase()) return browser;
+  }
+  if (/^(google-chrome(-stable)?|chromehtml(\..+)?)$/.test(id)) return 'chrome';
+  if (/^(microsoft-edge(-stable)?|com\.microsoft\.edge|msedgehtm)$/.test(id)) return 'edge';
+  if (/^(firefox(_firefox)?|firefoxurl(-.+)?)$/.test(id)) return 'firefox';
   return undefined;
 }
-function detectMacDefaultBrowser(): BrowserName {
-  const exported = spawnSync(
-    'defaults',
-    ['export', 'com.apple.LaunchServices/com.apple.launchservices.secure', '-'],
-    { encoding: 'buffer', maxBuffer: 2 * 1024 * 1024 }
-  );
-  if (exported.error || exported.status !== 0 || !exported.stdout) {
-    throw new Error('无法读取 macOS 默认浏览器设置，请使用 --browser 明确指定');
+function systemBrowserIdentifier(): string | undefined {
+  const query = (command: string, args: string[]) => {
+    const result = spawnSync(command, args, { encoding: 'utf8', timeout: 5000 });
+    return result.status === 0 ? result.stdout.trim() : undefined;
+  };
+  if (process.platform === 'darwin') {
+    // Ask the OS for the current HTTPS handler without opening a URL or reading preference history.
+    return query('/usr/bin/osascript', ['-l', 'JavaScript', '-e', `
+      ObjC.import('AppKit');
+      const url = $.NSURL.URLWithString('https://www.douban.com/');
+      const app = $.NSWorkspace.sharedWorkspace.URLForApplicationToOpenURL(url);
+      ObjC.unwrap($.NSBundle.bundleWithURL(app).bundleIdentifier);
+    `]);
   }
-
-  const converted = spawnSync('plutil', ['-convert', 'json', '-o', '-', '-'], {
-    input: exported.stdout,
-    encoding: 'utf8',
-    maxBuffer: 2 * 1024 * 1024
-  });
-  if (converted.error || converted.status !== 0 || !converted.stdout) {
-    throw new Error('无法解析 macOS 默认浏览器设置，请使用 --browser 明确指定');
-  }
-
-  let payload: unknown;
-  try {
-    payload = JSON.parse(converted.stdout) as unknown;
-  } catch (error) {
-    throw new Error('macOS 默认浏览器设置格式无效，请使用 --browser 明确指定', { cause: error });
-  }
-
-  const root = asObject(payload);
-  const handlers = Array.isArray(root?.LSHandlers) ? root.LSHandlers : [];
-  const httpsHandlers = handlers
-    .map(asObject)
-    .filter((handler): handler is Record<string, unknown> => handler?.LSHandlerURLScheme === 'https')
-    .sort((left, right) => Number(right.LSHandlerModificationDate ?? 0) - Number(left.LSHandlerModificationDate ?? 0));
-  const identifier = typeof httpsHandlers[0]?.LSHandlerRoleAll === 'string'
-    ? httpsHandlers[0].LSHandlerRoleAll
-    : '';
-  const browser = browserFromSystemIdentifier(identifier);
-  if (!browser) {
-    throw new Error(`暂不支持默认浏览器 ${identifier || 'unknown'}，请使用 --browser 明确指定`);
-  }
-  return browser;
-}
-export function detectDefaultBrowser(): BrowserName {
-  if (process.platform === 'darwin') return detectMacDefaultBrowser();
-
-  if (process.platform === 'linux') {
-    const result = spawnSync('xdg-settings', ['get', 'default-web-browser'], { encoding: 'utf8' });
-    const browser = !result.error && result.status === 0
-      ? browserFromSystemIdentifier(result.stdout)
-      : undefined;
-    if (browser) return browser;
-  }
-
+  if (process.platform === 'linux') return query('xdg-settings', ['get', 'default-web-browser']);
   if (process.platform === 'win32') {
-    const result = spawnSync('powershell.exe', [
+    return query('powershell.exe', [
       '-NoProfile',
       '-NonInteractive',
       '-Command',
       '(Get-ItemProperty "HKCU:\\Software\\Microsoft\\Windows\\Shell\\Associations\\UrlAssociations\\https\\UserChoice").ProgId'
-    ], { encoding: 'utf8' });
-    const browser = !result.error && result.status === 0
-      ? browserFromSystemIdentifier(result.stdout)
-      : undefined;
-    if (browser) return browser;
+    ]);
   }
-
-  throw new Error('无法识别系统默认浏览器，请使用 --browser 明确指定');
+  return undefined;
+}
+export function detectDefaultBrowser(): BrowserName {
+  const identifier = systemBrowserIdentifier();
+  if (!identifier) throw new Error('无法识别系统默认浏览器，请使用 --browser 明确指定');
+  const browser = browserFromSystemIdentifier(identifier);
+  if (!browser) throw new Error(`暂不支持默认浏览器 ${identifier}，请使用 --browser 明确指定`);
+  return browser;
 }
 export function resolveLoginLaunchCommand(
   platform: NodeJS.Platform,

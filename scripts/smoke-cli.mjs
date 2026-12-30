@@ -59,6 +59,9 @@ assert.match(loginHelp.stdout, /--cookie-stdin/);
 assert.match(loginHelp.stdout, /--cookie-file <path>/);
 assert.doesNotMatch(loginHelp.stdout, /--cookie\s+</);
 assert.equal(loginHelp.stderr, '');
+const retiredBrowser = run('login', '--browser', 'arc', '--json');
+assert.equal(retiredBrowser.status, 1);
+assert.equal(JSON.parse(retiredBrowser.stderr).error.code, 'INVALID_ARGUMENT');
 
 const nonInteractiveBrowserLogin = run('login', '--open', '--json');
 assert.equal(nonInteractiveBrowserLogin.status, 1);
@@ -129,6 +132,13 @@ const searchHelp = run('search', '--help');
 assert.equal(searchHelp.status, 0);
 assert.match(searchHelp.stdout, /<keyword>/);
 assert.match(searchHelp.stdout, /--limit/);
+
+for (const args of [['search'], ['book', 'search']]) {
+  const blank = run(...args, '   ', '--json');
+  assert.equal(blank.status, 1);
+  assert.equal(blank.stdout, '');
+  assert.equal(JSON.parse(blank.stderr).error.code, 'INVALID_ARGUMENT');
+}
 
 const missingArgument = run('search');
 assert.equal(missingArgument.status, 1);

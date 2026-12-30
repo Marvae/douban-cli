@@ -375,22 +375,19 @@ describe('authentication safety', () => {
 
     expect(spawnSyncMock).not.toHaveBeenCalled();
     expect(getCookies).toHaveBeenCalledOnce();
-    expect(question).toHaveBeenCalledWith(expect.stringContaining('将从 Chrome 读取 Cookie 并验证豆瓣账号'));
+    expect(question).toHaveBeenCalledOnce();
 
     await auth.loginWithBrowser({ browser: 'chrome', open: true });
 
     expect(spawnSyncMock).toHaveBeenCalledOnce();
     expect(getCookies).toHaveBeenCalledTimes(2);
-    expect(question.mock.calls[1]?.[0]).toContain('该窗口仅用于完成登录');
-    expect(question.mock.calls[1]?.[0]).toContain('以验证到的豆瓣账号为准');
+    expect(question).toHaveBeenCalledTimes(2);
   });
 
-  it('asks before opening the login page when the browser has no Douban login', async () => {
+  it('opens the page before requesting access, never re-prompts on an empty read, and honors cancellation', async () => {
     const spawnSyncMock = vi.fn().mockReturnValue({ status: 0 });
-    const question = vi.fn().mockResolvedValueOnce('').mockResolvedValueOnce('y').mockResolvedValueOnce('');
-    const getCookies = vi.fn()
-      .mockResolvedValueOnce({ cookies: [], warnings: [] })
-      .mockResolvedValueOnce({ cookies: [{ name: 'dbcl2', value: 'after-login', source: { browser: 'chrome' } }], warnings: [] });
+    const question = vi.fn().mockResolvedValueOnce('').mockResolvedValueOnce('o').mockResolvedValueOnce('').mockResolvedValueOnce('n');
+    const getCookies = vi.fn().mockResolvedValue({ cookies: [], warnings: [] });
     vi.doMock('node:child_process', () => ({ spawnSync: spawnSyncMock }));
     vi.doMock('node:readline/promises', () => ({ default: { createInterface: () => ({ question, close: vi.fn() }) } }));
     vi.doMock('@steipete/sweet-cookie', () => ({ getCookies }));
@@ -398,19 +395,27 @@ describe('authentication safety', () => {
     Object.defineProperty(process.stdin, 'isTTY', { value: true, configurable: true });
     const auth = await import('../auth/index.ts');
 
-    await expect(auth.loginWithBrowser({ browser: 'chrome' })).resolves.toMatchObject({ accountId: 'alice' });
-    expect(question.mock.calls[1]?.[0]).toContain('要在 Chrome 中打开豆瓣登录页吗');
-    expect(spawnSyncMock).toHaveBeenCalledOnce();
-    expect(getCookies).toHaveBeenCalledTimes(2);
+    await expect(auth.loginWithBrowser({ browser: 'chrome' })).rejects.toThrow('未从 Chrome 读到');
+    expect(spawnSyncMock).not.toHaveBeenCalled();
+    expect(getCookies).toHaveBeenCalledOnce();
+    expect(question).toHaveBeenCalledOnce();
 
-    question.mockResolvedValueOnce('').mockResolvedValueOnce('n');
-    getCookies.mockResolvedValueOnce({ cookies: [], warnings: [] });
-    await expect(auth.loginWithBrowser({ browser: 'chrome' })).rejects.toThrow('未在 Chrome 中找到豆瓣登录');
+    getCookies.mockClear();
+    question.mockClear();
+    await expect(auth.loginWithBrowser({ browser: 'chrome' })).rejects.toThrow('未从 Chrome 读到');
+    expect(spawnSyncMock).toHaveBeenCalledBefore(getCookies);
+    expect(question).toHaveBeenCalledTimes(2);
+    expect(getCookies).toHaveBeenCalledOnce();
+    expect(fetch).not.toHaveBeenCalled();
+    expect(existsSync(authCachePath())).toBe(false);
+
+    await expect(auth.loginWithBrowser({ browser: 'chrome' })).rejects.toThrow('已取消');
     expect(spawnSyncMock).toHaveBeenCalledOnce();
+    expect(getCookies).toHaveBeenCalledOnce();
   });
 
   it('detects a stored Chromium login, and a new one, from cookie metadata without the Keychain', async () => {
-    const profileDir = path.join(tempHome, 'Library', 'Application Support', 'Arc', 'User Data', 'Default');
+    const profileDir = path.join(tempHome, 'Library', 'Application Support', 'Dia', 'User Data', 'Default');
     mkdirSync(profileDir, { recursive: true });
     const { DatabaseSync } = await import('node:sqlite');
     const db = new DatabaseSync(path.join(profileDir, 'Cookies'));
@@ -419,17 +424,17 @@ describe('authentication safety', () => {
       INSERT INTO cookies VALUES ('.douban.com', 'dbcl2', '/', 13408000000000000, 13410000000000000, x'00')`);
     const auth = await import('../auth/index.ts');
 
-    const saved = await auth.storedDoubanLoginStamp('arc', undefined, 'darwin', tempHome);
+    const saved = await auth.storedDoubanLoginStamp('dia', undefined, 'darwin', tempHome);
     expect(saved).toEqual(expect.any(String));
     // Logging in again keeps the creation time but sets a new expiry.
     db.exec("UPDATE cookies SET expires_utc = 13410000000000001");
-    await expect(auth.storedDoubanLoginStamp('arc', undefined, 'darwin', tempHome)).resolves.not.toBe(saved);
+    await expect(auth.storedDoubanLoginStamp('dia', undefined, 'darwin', tempHome)).resolves.not.toBe(saved);
     db.exec("DELETE FROM cookies");
     db.close();
-    await expect(auth.storedDoubanLoginStamp('arc', undefined, 'darwin', tempHome)).resolves.toBeNull();
-    await expect(auth.storedDoubanLoginStamp('arc', 'Profile 2', 'darwin', tempHome)).resolves.toBeUndefined();
+    await expect(auth.storedDoubanLoginStamp('dia', undefined, 'darwin', tempHome)).resolves.toBeNull();
+    await expect(auth.storedDoubanLoginStamp('dia', 'Profile 2', 'darwin', tempHome)).resolves.toBeUndefined();
     await expect(auth.storedDoubanLoginStamp('firefox', undefined, 'darwin', tempHome)).resolves.toBeUndefined();
-    await expect(auth.storedDoubanLoginStamp('arc', undefined, 'linux', tempHome)).resolves.toBeUndefined();
+    await expect(auth.storedDoubanLoginStamp('dia', undefined, 'linux', tempHome)).resolves.toBeUndefined();
   });
 
   describe('browser login', () => {
@@ -465,6 +470,17 @@ describe('authentication safety', () => {
 
       await expect(login).resolves.toMatchObject({ accountId: 'alice' });
       expect(getCookies).toHaveBeenCalledOnce();
+    });
+
+    it('never requests Keychain access if an empty store stays empty or becomes unreadable', async () => {
+      const { getCookies } = mockBrowserLogin([null, null, undefined]);
+      vi.useFakeTimers();
+      const auth = await import('../auth/index.ts');
+      const failure = expect(auth.loginWithBrowser({ browser: 'dia' })).rejects.toThrow('尚未保存');
+      await vi.advanceTimersByTimeAsync(35_000);
+      await failure;
+      expect(getCookies).not.toHaveBeenCalled();
+      expect(fetch).not.toHaveBeenCalled();
     });
 
     it('stops at a cookie store it cannot read, without offering the login page or showing local paths', async () => {
@@ -595,10 +611,10 @@ describe('authentication safety', () => {
     const auth = await import('../auth/index.ts');
     const loginUrl = 'https://accounts.douban.com/passport/login?redir=https://www.douban.com/mine/';
 
-    expect(auth.resolveLoginLaunchCommand('darwin', 'arc')).toEqual({
-      command: 'open',
-      args: ['-b', 'company.thebrowser.Browser', loginUrl]
-    });
+    const dia = auth.browserFromSystemIdentifier('company.thebrowser.dia');
+    expect(dia).toBe('dia');
+    expect(auth.resolveLoginLaunchCommand('darwin', dia).args).toEqual(['-b', 'company.thebrowser.dia', loginUrl]);
+    expect(auth.browserFromSystemIdentifier('company.thebrowser.Browser')).toBeUndefined();
     expect(auth.resolveLoginLaunchCommand('darwin', 'chrome')).toEqual({
       command: 'open',
       args: ['-b', 'com.google.Chrome', loginUrl]

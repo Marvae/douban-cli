@@ -230,7 +230,8 @@ function parseCollectionTotal(html: string): { total?: number; expectedCount?: n
   const totalMatch = text.match(/\/\s*(\d+)/);
   const rangeMatch = text.match(/(\d+)\s*-\s*(\d+)/);
   const total = totalMatch ? Number(totalMatch[1]) : undefined;
-  const expectedCount = rangeMatch ? Math.max(0, Number(rangeMatch[2]) - Number(rangeMatch[1]) + 1) : undefined;
+  // Empty shelves can show "0-0 / 0", not a one-item inclusive range.
+  const expectedCount = rangeMatch && total !== 0 ? Math.max(0, Number(rangeMatch[2]) - Number(rangeMatch[1]) + 1) : undefined;
   return {
     total: Number.isInteger(total) && (total ?? -1) >= 0 ? total : undefined,
     expectedCount: Number.isInteger(expectedCount) && (expectedCount ?? -1) >= 0 ? expectedCount : undefined
@@ -306,6 +307,7 @@ async function loadUserCollectionPage(
   let cursor = start;
   let nextStart: number | null = start;
   let partial = false;
+  let duplicates = 0;
   const maxRequests = Math.ceil(count / UPSTREAM_COLLECTION_PAGE_SIZE) + 2;
 
   for (let requestNumber = 0; requestNumber < maxRequests && results.length < count && nextStart !== null; requestNumber += 1) {
@@ -328,7 +330,13 @@ async function loadUserCollectionPage(
       break;
     }
 
-    if (page.total !== undefined) total = page.total;
+    if (page.total !== undefined) {
+      if (total !== undefined && page.total !== total) {
+        partial = true;
+        warnings.push(`start=${cursor} 收藏总数从 ${total} 变为 ${page.total}，分页期间可能有变动`);
+      }
+      total = page.total;
+    }
     if (page.expectedCount !== undefined && page.items.length < page.expectedCount) {
       partial = true;
       warnings.push(`start=${cursor} 页面预计 ${page.expectedCount} 条，实际解析 ${page.items.length} 条`);
@@ -337,7 +345,10 @@ async function loadUserCollectionPage(
     let consumedFromPage = 0;
     for (const item of page.items) {
       consumedFromPage += 1;
-      if (seen.has(item.id)) continue;
+      if (seen.has(item.id)) {
+        duplicates += 1;
+        continue;
+      }
       seen.add(item.id);
       results.push(item);
       if (results.length >= count) break;
@@ -374,6 +385,19 @@ async function loadUserCollectionPage(
     nextStart = cursor;
   }
 
+  // Page ranges count upstream rows, not unique subjects. Overlapping or
+  // skipped pages can reach the last cursor without covering the whole range.
+  if (duplicates > 0) {
+    partial = true;
+    warnings.push(`收藏分页中有 ${duplicates} 条重复记录，去重后保留 ${results.length} 条，可能有遗漏`);
+  }
+  if (!partial && total !== undefined && nextStart === null) {
+    const expected = Math.min(count, Math.max(0, total - start));
+    if (results.length < expected) {
+      partial = true;
+      warnings.push(`start=${start} 预计读取 ${expected} 条收藏，实际只有 ${results.length} 条`);
+    }
+  }
   if (results.length < count && nextStart !== null && warnings.length === 0) {
     partial = true;
     warnings.push(`达到请求页数上限，下一页从 start=${nextStart} 继续`);
@@ -416,6 +440,7 @@ export async function getUserCollectionPageWithSession(
   } catch (error) {
     if (!(error instanceof HttpRequestError && error.code === 'AUTH_REQUIRED')) throw error;
     const page = await getUserCollectionPage(options);
-    return { ...page, warnings: [STALE_SESSION_WARNING, ...page.warnings] };
+    // Anonymous results may omit private records from a signed-in backup.
+    return { ...page, partial: true, warnings: [STALE_SESSION_WARNING, ...page.warnings] };
   }
 }

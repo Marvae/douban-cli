@@ -74,7 +74,7 @@ export async function searchSubjects(
   options: SessionReadOptions = {}
 ): Promise<SubjectSearchResult[]> {
   const query = keyword.trim();
-  if (!query) return [];
+  if (!query) throw new Error('搜索关键词不能为空');
   if (!Number.isInteger(start) || start < 0) throw new Error('start 必须是非负整数');
   if (!Number.isInteger(limit) || limit <= 0) return [];
 
@@ -83,32 +83,38 @@ export async function searchSubjects(
   let cursor = start;
   while (results.length < limit) {
     const url = `https://m.douban.com/rexxar/api/v2/search/${kind}?q=${encodeURIComponent(query)}&start=${cursor}&count=${PAGE_SIZE}`;
-    let data: unknown;
     try {
-      data = await withOptionalSession(options, (session) => fetchJson<unknown>(url, {
+      const data = await withOptionalSession(options, (session) => fetchJson<unknown>(url, {
         Referer: `https://m.douban.com/search/?query=${encodeURIComponent(query)}&type=${kind}`,
         ...session
       }));
-      if (!isRecord(data) || !Array.isArray(data.items) || typeof data.total !== 'number') {
+      if (!isRecord(data) || !Array.isArray(data.items) || typeof data.total !== 'number'
+        || !Number.isSafeInteger(data.total) || data.total < 0) {
         throw new ResponseSchemaError('搜索接口返回格式异常', url);
       }
+      if (data.items.length === 0) {
+        if (typeof data.banned === 'string' && data.banned.trim()) {
+          throw new Error(`豆瓣未返回这个关键词的搜索结果：${cleanText(data.banned)}`);
+        }
+        if (cursor < data.total) throw new ResponseSchemaError('搜索结果页为空，但仍有未读取的条目', url);
+        break;
+      }
+
+      // Validate the page before deduplication: repeated IDs are still valid hits.
+      const hits = data.items.map((item) => parseSearchItem(kind, item)).filter((hit) => hit !== null);
+      if (hits.length === 0) throw new ResponseSchemaError('搜索结果页未解析出预期条目', url);
+      for (const hit of hits) {
+        if (seen.has(hit.id)) continue;
+        seen.add(hit.id);
+        results.push(hit);
+      }
+      cursor += data.items.length;
+      if (cursor >= data.total) break;
     } catch (error) {
-      if (cursor === start) throw error;
+      if (results.length === 0) throw error;
       options.warnings?.push(`后续搜索结果读取失败，结果可能不完整：${error instanceof Error ? error.message : String(error)}`);
       break;
     }
-
-    if (typeof data.banned === 'string' && data.banned.trim() && data.items.length === 0) {
-      throw new Error(`豆瓣未返回这个关键词的搜索结果：${cleanText(data.banned)}`);
-    }
-    for (const item of data.items) {
-      const parsed = parseSearchItem(kind, item);
-      if (!parsed || seen.has(parsed.id)) continue;
-      seen.add(parsed.id);
-      results.push(parsed);
-    }
-    cursor += data.items.length;
-    if (data.items.length === 0 || cursor >= data.total) break;
   }
   return results.slice(0, limit);
 }

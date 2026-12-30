@@ -1,7 +1,7 @@
 import { Command } from 'commander';
 import {
+  asBrowserName,
   clearAuthCache,
-  detectDefaultBrowser,
   ensureAuth,
   loginFromCookieFile,
   loginFromCookieStdin,
@@ -9,8 +9,6 @@ import {
   type AuthSession,
   type BrowserName
 } from '../auth/index.js';
-import { readConfig, writeConfig, type CliConfig } from '../storage/config.js';
-import { debug } from '../utils/debug.js';
 import { CliArgumentError, withErrorHandler } from '../utils/error.js';
 import { parsePositiveIntAtMost } from '../utils/parsing.js';
 import { withSpinner } from '../ui/spinner.js';
@@ -25,31 +23,10 @@ function toSafeSessionJson(session: AuthSession): Record<string, string | undefi
 }
 
 function parseBrowserName(value: string | undefined): BrowserName | undefined {
-  if (!value) return undefined;
-  const normalized = value.trim().toLowerCase();
-  if (normalized === 'chrome' || normalized === 'arc' || normalized === 'edge' || normalized === 'firefox' || normalized === 'safari') {
-    return normalized;
-  }
-  throw new Error('--browser 仅支持 chrome、arc、edge、firefox 或 safari');
-}
-
-/** The browser of the last browser login; a missing or damaged entry counts as none. */
-function rememberedLogin(): { browser: BrowserName; profile?: string } | undefined {
-  try {
-    const login = readConfig().login;
-    const browser = parseBrowserName(login?.browser);
-    return browser ? { browser, profile: login?.profile } : undefined;
-  } catch {
-    return undefined;
-  }
-}
-
-function rememberLogin(login: NonNullable<CliConfig['login']>): void {
-  try {
-    writeConfig({ ...readConfig(), login });
-  } catch (error) {
-    debug('login', `未能记住登录浏览器: ${error instanceof Error ? error.message : String(error)}`);
-  }
+  if (value === undefined) return undefined;
+  const browser = asBrowserName(value.trim().toLowerCase());
+  if (!browser) throw new CliArgumentError('--browser 支持 chrome、edge、firefox，macOS 还支持 safari、dia');
+  return browser;
 }
 
 export function registerAuthCommands(program: Command): void {
@@ -57,16 +34,17 @@ export function registerAuthCommands(program: Command): void {
     .command('login')
     .helpGroup('账号:')
     .description('登录：读取浏览器里已登录的豆瓣，或导入 Cookie')
-    .option('--browser <browser>', '明确从指定浏览器读取登录态（Arc 仅 macOS）')
+    .option('--browser <browser>', '默认跟随系统；可选 chrome、edge、firefox，macOS 还支持 safari、dia')
     .option('--profile <profile>', '指定浏览器配置目录（需配合 --browser）')
     .option('--cookie-timeout <seconds>', '浏览器 Cookie/钥匙串读取超时（1-300 秒）')
-    .option('--open', '在浏览器中打开豆瓣登录页（不能与 --profile 同用）')
+    .option('--open', '先打开登录页（也可输入 o，不能与 --profile 同用）')
+    .addHelpText('after', '\nmacOS 的 Chrome、Edge、Dia 默认配置会先检查是否有登录记录。没有记录时等待保存，超时不请求钥匙串授权。')
     .option('--cookie-stdin', '从非交互式标准输入读取单行 Cookie 请求头')
     .option('--cookie-file <path>', '从 Netscape cookies.txt 文件读取 Cookie')
     .option('--json', '以 JSON 输出')
     .action(withErrorHandler({
       command: 'login',
-      suggestion: '也可以用 --browser 换浏览器，或用 --cookie-stdin / --cookie-file 手动导入'
+      suggestion: '请核对浏览器和账号；可用 --browser 指定其他浏览器'
     }, async (opts) => {
       const cookieStdin = Boolean(opts.cookieStdin);
       const cookieFileProvided = typeof opts.cookieFile === 'string';
@@ -92,31 +70,20 @@ export function registerAuthCommands(program: Command): void {
       } else if (cookieFile) {
         session = await loginFromCookieFile(cookieFile);
       } else {
-        const explicit = parseBrowserName(opts.browser);
-        const explicitProfile = typeof opts.profile === 'string' ? opts.profile.trim() : undefined;
+        const browser = parseBrowserName(opts.browser);
+        const profile = typeof opts.profile === 'string' ? opts.profile.trim() : undefined;
         const cookieTimeoutSeconds = parsePositiveIntAtMost(
           opts.cookieTimeout ?? '60',
           '--cookie-timeout',
           60,
           300
         );
-        if (explicitProfile && !explicit) throw new Error('--profile 必须与 --browser 一起使用');
-        if (explicitProfile && explicit === 'safari') throw new Error('Safari 不支持 --profile');
-
-        // Without --browser, use the browser of the last browser login, then the system default.
-        const remembered = explicit ? undefined : rememberedLogin();
-        const browser = explicit ?? remembered?.browser ?? detectDefaultBrowser();
-        const profile = explicitProfile ?? (opts.open ? undefined : remembered?.profile);
-        if (remembered && !opts.json) {
-          console.log(`沿用上次登录的浏览器（--browser ${browser}${profile ? ` --profile ${profile}` : ''}）；换浏览器请指定 --browser`);
-        }
         session = await loginWithBrowser({
           browser,
           profile,
           cookieTimeoutMs: cookieTimeoutSeconds * 1000,
           open: Boolean(opts.open)
         });
-        rememberLogin({ browser, ...(profile ? { profile } : {}) });
       }
 
       if (opts.json) {

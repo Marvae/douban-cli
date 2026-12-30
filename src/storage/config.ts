@@ -6,8 +6,6 @@ import { ensurePrivateDirectory, migratePrivateFile, secureAtomicWriteFile } fro
 export interface CliConfig {
   /** Default user for `me`, `book me`, `stats` and `export`. */
   user?: string;
-  /** Browser of the last successful browser login, used when `login` gets no --browser. */
-  login?: { browser: string; profile?: string };
 }
 
 function parseConfig(content: string): CliConfig {
@@ -15,19 +13,12 @@ function parseConfig(content: string): CliConfig {
   if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
     throw new Error('配置文件必须是 JSON 对象');
   }
-  const { user, login } = parsed as Record<string, unknown>;
+  const { user } = parsed as Record<string, unknown>;
   if (user !== undefined && typeof user !== 'string') {
     throw new Error('配置项 user 必须是字符串');
   }
 
-  const config: CliConfig = {};
-  if (typeof user === 'string' && user.trim()) config.user = user.trim();
-  // A remembered browser is only a convenience; a damaged entry is dropped.
-  if (login && typeof login === 'object' && typeof (login as Record<string, unknown>).browser === 'string') {
-    const { browser, profile } = login as Record<string, unknown>;
-    config.login = { browser: String(browser), ...(typeof profile === 'string' && profile ? { profile } : {}) };
-  }
-  return config;
+  return user?.trim() ? { user: user.trim() } : {};
 }
 
 export function readConfig(): CliConfig {

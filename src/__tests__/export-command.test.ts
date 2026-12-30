@@ -1,3 +1,4 @@
+import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Command } from 'commander';
 
@@ -72,6 +73,8 @@ describe('export', () => {
     expect(mocks.getPage.mock.calls.map(([options, cookies]) => [options.userId, options.status, options.pageDelayMs, cookies]))
       .toEqual([['alice', 'collect', 2000, 'dbcl2=secret'], ['alice', 'wish', 2000, 'dbcl2=secret'], ['alice', 'do', 2000, 'dbcl2=secret']]);
     expect(mocks.sleep).toHaveBeenCalledTimes(2);
+    expect(mocks.secureAtomicWriteFile).toHaveBeenCalledWith(path.resolve('movies.md'), expect.any(String));
+    expect(process.exitCode ?? 0).toBe(0);
     expect(written()).toContain('## 看过（1）');
     expect(written()).toContain('## 在看（0）');
     expect(written()).toContain('1. **Title 1** · ★★★★ · 2026-08-10');
@@ -96,6 +99,9 @@ describe('export', () => {
 
     await run('export', '-o', 'movies.json', '-n', '2');
 
+    expect(mocks.secureAtomicWriteFile).toHaveBeenCalledOnce();
+    expect(mocks.secureAtomicWriteFile).toHaveBeenCalledWith(path.resolve('movies.partial.json'), expect.any(String));
+    expect(process.exitCode).toBe(2);
     const exported = JSON.parse(written());
     expect(exported.items.map((item: { id: string; status: string }) => [item.id, item.status])).toEqual([['1', 'collect'], ['2', 'collect']]);
     expect(exported.metadata.partial).toBe(true);
@@ -105,6 +111,28 @@ describe('export', () => {
     ]);
     expect(mocks.getPage).toHaveBeenCalledTimes(2);
     expect(vi.mocked(console.log).mock.calls.flat().join('\n')).toContain('结果不完整');
+  });
+
+  it('protects a book backup even when the API returns partial data without throwing', async () => {
+    mocks.getPage.mockResolvedValueOnce(page([entry('7')], null, { partial: true, warnings: ['缺少条目'] }));
+    await run('book', 'export', '--wish', '-o', 'my.books.csv');
+    expect(mocks.secureAtomicWriteFile).toHaveBeenCalledOnce();
+    expect(mocks.secureAtomicWriteFile).toHaveBeenCalledWith(path.resolve('my.books.partial.csv'), expect.any(String));
+    expect(process.exitCode).toBe(2);
+  });
+
+  it('treats a limit that truncates an otherwise successful export as partial', async () => {
+    mocks.getPage.mockResolvedValueOnce(page([entry('1')], 1));
+    await run('export', '--wish', '-n', '1', '-o', 'movies.json');
+    expect(mocks.secureAtomicWriteFile).toHaveBeenCalledWith(path.resolve('movies.partial.json'), expect.any(String));
+    expect(process.exitCode).toBe(2);
+  });
+
+  it('writes nothing on failure before the first result', async () => {
+    mocks.getPage.mockRejectedValueOnce(new Error('HTTP 403'));
+    await run('export', '-o', 'movies.json');
+    expect(mocks.secureAtomicWriteFile).not.toHaveBeenCalled();
+    expect(process.exitCode).toBe(1);
   });
 
   it.each([

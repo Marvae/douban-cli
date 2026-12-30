@@ -15,7 +15,7 @@ douban whoami --json
 - `AMBIGUOUS`：按名称匹配到多个版本或同名作品。`error.matches` 列出候选项，请改用其中的 ID 或 ISBN 再查；不会自动使用第一条。
 - 结果可能不完整时，提示写到 stderr（以 `⚠️` 开头），stdout 的 JSON 保持可解析。
 - 简单列表（如 `now`、`top250`、`search`）输出数组；带附加信息的列表输出对象，条目在 `items` 里：`trending` 和 `weekly` 附榜单名、更新节奏（`schedule`）和本期日期（`updated_at`），`comments`、`reviews` 附 `total`。
-- `export --format json` 与 `book export --format json` 是文件格式选项，不会把 JSON 打到 stdout。
+- `export --format json` 与 `book export --format json` 是文件格式选项，不会把 JSON 打到 stdout。导出脚本先检查退出码：`0` 才读取 `-o` 指定的文件；`2` 表示结果不完整（例如 `-o movies.json` 实际写入 `movies.partial.json`），原路径可能是旧备份；`1` 表示失败。
 - 需要稳定脚本行为时，以具体命令的 `--help` 和 JSON 字段为准，不要解析人类可读表格。
 - 在终端里，列表中的 ID 是可点击的链接（终端支持时）；`--json`、管道和重定向的输出始终是纯文本。
 
@@ -46,7 +46,7 @@ douban book comments --help
 DOUBAN_DEBUG=1 douban book info 三体
 ```
 
-- 只读请求失败会有限重试；页面结构无法识别时直接报错，不返回空列表。
+- 只读请求失败会有限重试。搜索关键词不能为空；首个结果页结构无法识别时返回 `HTTP_ERROR`，不当作空列表。后续页面异常或被限制时，保留之前的结果并在 stderr 提示。
 - `RATE_LIMITED`：被限流。登录后搜索不容易被限，或者稍后再试。
 - 安全验证（`HTTP_ERROR`，提示需要验证）：在浏览器里打开豆瓣完成验证，并暂停一段时间再用。
 - 服务端要求的等待时间超过 CLI 的自动等待上限时，CLI 会直接停止，不会提前重试。

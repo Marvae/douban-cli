@@ -41,6 +41,7 @@ describe('authenticated account reads', () => {
     const anonymous = await getUserCollectionPageWithSession(options);
     expect(anonymous.items).toHaveLength(0);
     expect(anonymous.total).toBe(0);
+    expect(anonymous.partial).toBe(false);
     expect(new Headers(fetchMock.mock.calls[0]?.[1]?.headers).has('Cookie')).toBe(false);
 
     const authenticated = await getUserCollectionPageWithSession(options, '  dbcl2=secret  ');
@@ -117,6 +118,16 @@ describe('authenticated account reads', () => {
 
     await expect(getCurrentUserProfile('dbcl2=secret')).resolves.toMatchObject({ id: 'alice' });
     expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it('marks anonymous fallback as partial because private records may be missing', async () => {
+    vi.stubGlobal('fetch', vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(new Response('<title>登录豆瓣</title>'))
+      .mockResolvedValueOnce(new Response(collectionHtml())));
+    const result = await getUserCollectionPageWithSession({ kind: 'movie', userId: 'alice', status: 'collect' }, 'dbcl2=STALE');
+    expect(result.items).toHaveLength(1);
+    expect(result.partial).toBe(true);
+    expect(result.warnings).toContainEqual(expect.stringContaining('已改用匿名请求'));
   });
 
   it('reports partial collection warnings to the caller', async () => {

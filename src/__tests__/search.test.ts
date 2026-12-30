@@ -56,6 +56,29 @@ describe('search', () => {
     expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 
+  it('distinguishes a genuine empty result from a page that cannot be parsed', async () => {
+    vi.stubGlobal('fetch', vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(searchResponse([]))
+      .mockResolvedValueOnce(searchResponse([], 5))
+      .mockResolvedValueOnce(Response.json({ items: [{ target_type: 'book', target: { id: '1' } }], total: 1 })));
+
+    await expect(searchMovies('测试')).resolves.toEqual([]);
+    await expect(searchMovies('测试')).rejects.toMatchObject({ code: 'SCHEMA_MISMATCH' });
+    await expect(searchBooks('测试')).rejects.toMatchObject({ code: 'SCHEMA_MISMATCH' });
+  });
+
+  it.each([
+    { items: [], banned: '关键词不可用', total: 0 },
+    { items: [{ target_type: 'movie', target: { id: '2' } }], total: 2 }
+  ])('keeps earlier hits when the next page is banned or malformed: %j', async (data) => {
+    vi.stubGlobal('fetch', vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(searchResponse(hitsFrom(0, 1), 2))
+      .mockResolvedValueOnce(Response.json(data)));
+    const warnings: string[] = [];
+    await expect(searchMovies('测试', 0, 2, { warnings })).resolves.toMatchObject([{ id: '1' }]);
+    expect(warnings).toEqual([expect.stringContaining('结果可能不完整')]);
+  });
+
   it('maps book results to book list items', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => searchResponse([{ id: '34800934', title: '在森崎书店的日子', type: 'book', rating: 7.6 }])));
     await expect(searchBooks('森崎书店')).resolves.toEqual([

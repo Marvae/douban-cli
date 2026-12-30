@@ -1,5 +1,5 @@
 // Reading Douban cookies from local browsers' cookie stores.
-import { copyFileSync, existsSync, mkdtempSync, rmSync } from 'node:fs';
+import { existsSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { debug } from '../utils/debug.js';
@@ -13,11 +13,11 @@ import {
 
 const DEFAULT_COOKIE_TIMEOUT_MS = 60_000;
 const MAX_COOKIE_TIMEOUT_MS = 300_000;
-export type BrowserName = 'chrome' | 'arc' | 'edge' | 'firefox' | 'safari';
 type CookieBackendName = 'chrome' | 'edge' | 'firefox' | 'safari';
+export type BrowserName = CookieBackendName | 'dia';
 export interface BrowserCookieTarget {
-  backend: Exclude<BrowserName, 'arc'>;
-  chromiumBrowser?: 'chrome' | 'arc';
+  backend: CookieBackendName;
+  chromiumBrowser?: 'chrome' | 'dia';
 }
 export interface LoginOptions {
   browser?: BrowserName;
@@ -39,7 +39,7 @@ interface SweetCookieOptions {
   browsers: CookieBackendName[];
   mode: 'first';
   timeoutMs: number;
-  chromiumBrowser?: 'chrome' | 'arc';
+  chromiumBrowser?: BrowserCookieTarget['chromiumBrowser'];
   chromeProfile?: string;
   edgeProfile?: string;
   firefoxProfile?: string;
@@ -52,13 +52,13 @@ interface BrowserCookieBucket {
   dbcl2?: string;
   ck?: string;
 }
+export function asBrowserName(value: unknown): BrowserName | undefined {
+  return value === 'dia' ? value : asCookieBackendName(value);
+}
 function asCookieBackendName(value: unknown): CookieBackendName | undefined {
   return value === 'chrome' || value === 'edge' || value === 'firefox' || value === 'safari'
     ? value
     : undefined;
-}
-function browserFromStoreId(value: string | undefined): BrowserName | undefined {
-  return value === 'arc' ? 'arc' : undefined;
 }
 function parseSweetCookieResult(value: unknown): SweetCookieResult {
   const result = asObject(value);
@@ -131,7 +131,7 @@ export function normalizeBrowserSource(source: string): string {
 
   const mapping: Record<string, string> = {
     chrome: 'Chrome',
-    arc: 'Arc',
+    dia: 'Dia',
     edge: 'Edge',
     firefox: 'Firefox',
     safari: 'Safari'
@@ -164,7 +164,7 @@ export function validateLoginOptions(options: LoginOptions): void {
 function profileOptions(browser: BrowserName, profile?: string): Partial<SweetCookieOptions> {
   const selected = profile?.trim();
   if (!selected) return {};
-  if (browser === 'chrome' || browser === 'arc') return { chromeProfile: selected };
+  if (browser === 'chrome' || browser === 'dia') return { chromeProfile: selected };
   if (browser === 'edge') return { edgeProfile: selected };
   if (browser === 'firefox') return { firefoxProfile: selected };
   return {};
@@ -180,9 +180,8 @@ function sessionsFromCookies(
     if (!cookie?.name || typeof cookie.value !== 'string') continue;
     if (cookie.name !== 'dbcl2' && cookie.name !== 'ck') continue;
 
-    const browser = browserFromStoreId(cookie.source?.storeId)
-      || (cookie.source?.browser === 'chrome' && fallbackBrowser === 'arc' ? 'arc' : cookie.source?.browser)
-      || fallbackBrowser;
+    const browser = cookie.source?.browser === 'chrome' && fallbackBrowser === 'dia'
+      ? 'dia' : cookie.source?.browser ?? fallbackBrowser;
     const profile = cookie.source?.profile?.trim() || fallbackProfile?.trim() || undefined;
     const storeId = cookie.source?.storeId?.trim() || undefined;
     const key = `${browser}:${profile || ''}:${storeId || ''}`;
@@ -281,22 +280,16 @@ export function resolveBrowserCookieTarget(
   browser: BrowserName,
   platform: NodeJS.Platform
 ): BrowserCookieTarget {
-  if (browser === 'arc' || browser === 'safari') {
-    if (platform !== 'darwin') {
-      throw new Error(`${normalizeBrowserSource(browser)} Cookie 提取目前仅支持 macOS；请在 Windows 或 Linux 上使用 Chrome、Edge 或 Firefox`);
-    }
-    if (browser === 'arc') return { backend: 'chrome', chromiumBrowser: 'arc' };
+  if ((browser === 'dia' || browser === 'safari') && platform !== 'darwin') {
+    throw new Error(`${normalizeBrowserSource(browser)} 目前仅支持 macOS；请在 Windows 或 Linux 上使用 Chrome、Edge 或 Firefox`);
   }
-
-  return {
-    backend: browser,
-    ...(browser === 'chrome' ? { chromiumBrowser: 'chrome' as const } : {})
-  };
+  if (browser === 'chrome' || browser === 'dia') return { backend: 'chrome', chromiumBrowser: browser };
+  return { backend: browser };
 }
 const CHROMIUM_COOKIE_ROOTS: Partial<Record<BrowserName, string[]>> = {
   chrome: ['Google', 'Chrome'],
-  edge: ['Microsoft Edge'],
-  arc: ['Arc', 'User Data']
+  dia: ['Dia', 'User Data'],
+  edge: ['Microsoft Edge']
 };
 async function importNodeSqlite(): Promise<typeof import('node:sqlite')> {
   // Importing node:sqlite emits an ExperimentalWarning; silence only that one.
@@ -331,14 +324,11 @@ export async function storedDoubanLoginStamp(
   const dbPath = [path.join(profileDir, 'Cookies'), path.join(profileDir, 'Network', 'Cookies')].find((file) => existsSync(file));
   if (!dbPath) return undefined;
 
-  // Query a private copy: the browser may hold the database open.
-  const directory = mkdtempSync(path.join(os.tmpdir(), 'douban-cli-cookies-'));
+  // Never copy the browser's store for a preflight. A locked database means
+  // unknown, not signed out.
   try {
-    for (const suffix of ['', '-wal', '-shm']) {
-      if (existsSync(dbPath + suffix)) copyFileSync(dbPath + suffix, path.join(directory, `Cookies${suffix}`));
-    }
     const { DatabaseSync } = await importNodeSqlite();
-    const db = new DatabaseSync(path.join(directory, 'Cookies'));
+    const db = new DatabaseSync(dbPath, { readOnly: true });
     try {
       // Chromium times exceed Number.MAX_SAFE_INTEGER, so read them as text. A new
       // login gets a new expiry even when the browser keeps the creation time.
@@ -353,7 +343,5 @@ export async function storedDoubanLoginStamp(
     }
   } catch {
     return undefined;
-  } finally {
-    rmSync(directory, { recursive: true, force: true });
   }
 }
