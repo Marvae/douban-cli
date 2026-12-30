@@ -5,6 +5,7 @@ import { registerBookCommands } from './commands/book.js';
 import { registerAgentCommands } from './commands/agent.js';
 import { registerCalendarCommand } from './commands/calendar.js';
 import { registerListCommands } from './commands/list.js';
+import { parseSubjectLink } from './commands/resolve.js';
 import { registerMovieCommands } from './commands/movie.js';
 import { registerCollectionCommands } from './commands/collection.js';
 import { registerConfigCommand } from './commands/config.js';
@@ -81,7 +82,7 @@ program.addHelpText('beforeAll', () => `douban - 豆瓣命令行工具 v${progra
 program.addHelpText('after', () => `
 示例:
   douban now                     正在热映
-  douban movie 沙丘              电影详情（ID、豆瓣链接或片名）
+  douban movie 1889243          电影详情（也可用片名或直接粘贴豆瓣条目链接）
   douban book info 三体          图书详情（ID、豆瓣链接、ISBN 或书名）
   douban list 240962             读取豆列
   douban login                   登录后可标记、评分、写短评
@@ -92,7 +93,12 @@ program.addHelpText('after', () => `
 if (process.argv.length <= 2) {
   await printWelcome(program.version() ?? '');
 } else {
-  program.parseAsync().catch((error) => {
+  // A bare subject link is always a detail lookup, never a write.
+  const args = process.argv.slice(2);
+  const link = parseSubjectLink(args[0]);
+  if (link) args.splice(0, 1, ...(link.kind === 'movie' ? ['movie'] : ['book', 'info']), link.id);
+  else if (args[0] === 'book' && args[1] && parseSubjectLink(args[1])) args.splice(1, 0, 'info');
+  program.parseAsync(args, { from: 'user' }).catch((error) => {
     handleProgramError(error);
   });
 }

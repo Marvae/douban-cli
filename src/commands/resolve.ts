@@ -29,14 +29,22 @@ export interface ResolveOptions {
 const NOUN = { movie: '电影', book: '图书' } as const;
 
 /** Extract an ID locally. Never fetch a supplied URL or search its query string. */
+export function parseSubjectLink(text: string): { kind: SubjectKind; id: string } | undefined {
+  const match = text.match(/^(?:https?:\/\/)?(?:(movie|book)\.douban\.com|m\.douban\.com\/(movie|tv|book))\/subject\/([1-9]\d{0,8})\/?(?:[?#]\S*)?$/i);
+  if (!match) return;
+  const kind = (match[1] ?? match[2]).toLowerCase() === 'book' ? 'book' : 'movie';
+  return { kind, id: match[3] };
+}
+
 export function subjectLinkId(kind: SubjectKind, text: string): string | undefined {
   if (!/^(?:[a-z][\w+.-]*:\/\/|\/\/|(?:[\w-]+\.)*douban\.com\/)/i.test(text)) return;
-  const match = text.match(/^(?:https?:\/\/)?(?:(movie|book)\.douban\.com|m\.douban\.com\/(movie|tv|book))\/subject\/([1-9]\d{0,8})\/?(?:[?#]\S*)?$/i);
-  const type = (match?.[1] ?? match?.[2])?.toLowerCase();
-  if (!match || (type === 'tv' ? 'movie' : type) !== kind) {
-    throw new CliArgumentError(`请提供豆瓣${NOUN[kind]}条目链接（${kind}.douban.com/subject/ID/）`);
+  const link = parseSubjectLink(text);
+  if (!link) throw new CliArgumentError(`请提供豆瓣${NOUN[kind]}条目链接（${kind}.douban.com/subject/ID/）`);
+  if (link.kind !== kind) {
+    const command = link.kind === 'book' ? 'book info' : 'movie';
+    throw new CliArgumentError(`这是${NOUN[link.kind]}链接，请用 douban ${command} ${link.id}`);
   }
-  return match[3];
+  return link.id;
 }
 
 interface ResolveCandidate {

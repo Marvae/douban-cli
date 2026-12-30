@@ -5,9 +5,10 @@ const COMMON_COMMANDS: Array<[string, string]> = [
   ['douban trending', '豆瓣实时热门（每小时更新）'],
   ['douban now', '正在热映'],
   ['douban top250', '豆瓣电影 Top250'],
-  ['douban movie 沙丘', '电影详情（ID 或片名），附相似推荐'],
-  ['douban comments 沙丘', '热门短评'],
-  ['douban book info 三体', '图书详情（ID、ISBN 或书名）'],
+  ['douban movie 1889243', '查《星际穿越》评分、在哪看和相似推荐'],
+  ['douban comments 1889243', '热门短评'],
+  ['douban book info 9787536692930', '用 ISBN 查《三体》'],
+  ['douban calendar --watching', '在看的剧哪天更新（参考 TVmaze 排期）'],
   ['douban list 240962', '读取豆列'],
   ['douban export -o me.json', '备份自己的看过/想看/在看（需登录）']
 ];
@@ -28,6 +29,7 @@ export async function printWelcome(version: string): Promise<void> {
   for (const [command, description] of COMMON_COMMANDS) {
     console.log(`  ${padDisplayEnd(command, width)}${description}`);
   }
-  console.log(`\n${await loginStatus()}`);
+  console.log('\n有电影或图书链接？输入 douban 加空格，再粘贴豆瓣条目链接。');
+  console.log(await loginStatus());
   console.log('全部命令：douban --help');
 }
