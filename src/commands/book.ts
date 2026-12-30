@@ -104,6 +104,7 @@ export function registerBookCommands(program: Command): Command {
   registerTop250Command(book, 'top250');
   book
     .command('chart [category]')
+    .addHelpText('after', `\n分类：${Object.keys(BOOK_CHART_CATEGORIES).join('、')}`)
     .description('热门图书榜')
     .option('-n, --limit <n>', '返回数量（最多 20）', '20')
     .option('--json', '以 JSON 输出')
@@ -126,6 +127,7 @@ export function registerBookCommands(program: Command): Command {
 
   book
     .command('new [category]')
+    .addHelpText('after', `\n分类：${BOOK_LATEST_CATEGORIES.join('、')}`)
     .alias('latest')
     .description('新书速递')
     .option('-n, --limit <n>', '返回数量（最多 20）', '20')

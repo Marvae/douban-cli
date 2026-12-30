@@ -144,6 +144,7 @@ export function registerMovieCommands(program: Command): void {
 
   program
     .command('tv <tag>')
+    .addHelpText('after', `\n标签：${TV_TAGS.join('、')}`)
     .helpGroup('电影:')
     .description('按标签看剧集（美剧/日剧/韩剧/国产剧/综艺…）')
     .option('-n, --limit <n>', '返回数量', '20')
@@ -179,6 +180,7 @@ export function registerMovieCommands(program: Command): void {
 
   program
     .command('rank <genre>')
+    .addHelpText('after', `\n类型：${Object.keys(GENRES).join('、')}`)
     .helpGroup('电影:')
     .description('各类型高分电影（科幻/动作/爱情/动画/悬疑…）')
     .option('-n, --limit <n>', '返回数量', '20')

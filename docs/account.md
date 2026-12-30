@@ -1,120 +1,82 @@
-# 登录、写入与导出
+# 登录、标记与备份
 
-## 登录
+[查电影和书](commands.md) · [脚本和 Agent](scripting.md)
 
-首次使用账号功能时运行：
-
-```bash
-douban login
-douban whoami
-```
-
-直接运行 `douban login` 即可。每次登录都跟随当前系统默认浏览器，不沿用上次的浏览器或配置目录。`--browser` 只覆盖本次选择。无法识别或不支持默认浏览器时，CLI 会提示你手动指定，不会扫描其他浏览器。
-
-`login` 会先显示选中的浏览器。网页已经登录就按回车；需要登录时输入 `o` 打开登录页，完成后再按回车。CLI 只读取一次登录信息（只取 `dbcl2` / `ck`），验证账号后加密保存到本机。没读到登录信息不等于网页未登录，CLI 不会自动重新打开网页或反复请求授权。
+## 确认账号
 
 ```bash
-douban login --browser firefox                     # 临时指定：chrome、edge、firefox，macOS 还支持 safari、dia
-douban login --browser chrome --profile "Profile 2"
-douban login --open                                # 直接打开豆瓣登录页，不再询问
-douban login --cookie-timeout 120                  # 钥匙串授权较慢时延长等待（1-300 秒，默认 60）
+douban login     # 在自己的终端运行
+douban whoami    # 当前登录账号，修改记录时用这个账号
+douban config    # 查看是否另设了默认用户
 ```
 
-- 需要在交互式终端里运行。
-- macOS 上使用 Chrome、Edge、Dia 的默认配置时，CLI 先只读检查是否有豆瓣登录记录，不请求钥匙串授权。已知没有记录时，登录后按回车会等待浏览器保存（最多 35 秒），超时直接退出，不申请授权。记录存在不代表仍有效，要经豆瓣验证才能确认。若浏览器配置无法预检，请自行确认网页已登录后再按回车。
-- macOS 上 Chrome、Edge、Dia 在一次读取中仍可能触发多个系统钥匙串弹窗。请按需确认，不建议为了减少弹窗而选择“始终允许”。如果网页已经登录但 CLI 读不到，请先确认选择的浏览器和配置是否正确，不必反复授权。
-- Safari 和 Dia 仅支持 macOS。读取 Safari 需要在“系统设置 → 隐私与安全性 → 完全磁盘访问权限”中允许你的终端。
-- `--profile` 需要同时指定 `--browser`，且不能与 `--open` 同用。选择了配置目录时，请自行打开对应的浏览器窗口登录。
-- 最终保存的账号以验证结果为准，可用 `douban whoami` 确认。
-- Arc 桌面版已停用，旧配置中的浏览器偏好会被忽略，不影响已保存的豆瓣登录态。
+**`me`、`stats` 和 `export` 优先读取 `config --user` 指定的用户。** 这不会切换登录账号。备份前请先核对，或直接指定 `douban export USER_ID -o movies.json`。
 
-读取浏览器失败时，可以手动导入（二选一，不会自动切换）：
+登录时默认选系统浏览器。网页已登录就按回车，否则输入 `o` 打开登录页。临时换浏览器用 `douban login --browser firefox`；多配置用户可用 `--browser chrome --profile "Profile 2"`，不能同时用 `--open`。
+
+- 支持 Chrome、Edge、Firefox，macOS 另支持 Dia 和 Safari。Safari 需要给终端完全磁盘访问权限。
+- macOS 上 Chrome、Edge、Dia 的默认配置会先检查登录记录。若尚未保存，最多等 35 秒。一次读取仍可能出现多个钥匙串弹窗，不建议选“始终允许”。没读到登录不等于网页没登录，先核对浏览器和配置。
+- `douban logout` 只清除本地登录，不会退出浏览器。登录过期或遇到验证时，见[排查](scripting.md#排查)。
+
+## 备份和统计
 
 ```bash
-pbpaste | douban login --cookie-stdin              # macOS：粘贴开发者工具里复制的 Cookie 请求头
-Get-Clipboard | douban login --cookie-stdin        # Windows PowerShell
-douban login --cookie-file /path/to/cookies.txt    # 浏览器扩展导出的 Netscape cookies.txt
+douban export -o movies.json
+douban book export -o books.md
+douban book export --wish -o wishlist.csv
+douban stats --year 2026          # 观影统计，读书用 book stats
 ```
 
-不要把 Cookie 写进命令行参数、环境变量、聊天或 Issue；导入用的文件也是登录凭据，用完请删除。`login --json` 不会输出任何 Cookie。
+默认导出三种状态，每种最多 1000 条，`-n` 可调至 3000。文件可能含私密短评，分享前先检查。
 
-### 登录过期
+**只有退出码 `0` 才表示目标文件已更新。** 读取中断或条数被截断时，退出码为 `2`，结果另存为 `movies.partial.json` 等文件，原文件不动。退出码 `1` 表示失败。JSON 文件中可查 `metadata.partial` 和 `metadata.warnings`。
 
-- 本地保存的登录 30 天后过期；剩 3 天时，账号命令会提醒你。`douban doctor` 也能看到剩余天数。
-- 在浏览器里退出豆瓣或修改密码后，本地登录也会失效。账号命令会提示重新运行 `douban login`；搜索和片单会自动改用匿名请求并提示。
-
-## 标记、评分、短评与标签（电影和图书）
-
-以下操作会修改当前豆瓣账号。电影命令在根目录，图书命令在 `book` 下，用法一致：
+## 修改一条记录
 
 ```bash
-douban mark 1292052 --wish                  # 电影：--wish / --watched / --watching
-douban book mark 2567698 --read             # 图书：--wish / --read / --reading
-douban rate 1292052 --score 5 "值得重看"    # 短评可选，一次写入
-douban book comment 2567698 "值得重读" --tags 科幻,经典 --private
-douban book mark 9787544269506 --read      # 图书也可以直接用 ISBN
-douban mark 沙丘 --wish --dry-run           # 按名称：先预览匹配到的条目
-douban record 1292052                       # 查看自己对该条目的状态、评分、短评、标签和可见性
-douban book unmark 2567698 --dry-run        # 先预览，确认后去掉 --dry-run
-douban review 1292052 "标题" --file review.md  # 长评（仅电影）
+douban edit 1292052               # 逐项编辑，图书用 book edit
+douban mark 1292052 --wish --dry-run
+douban rate 26302614 --watching --score 4 "还在追" --private --dry-run
+douban book rate 9787536692930 --score 5 --dry-run
+douban record 1292052             # 查看当前记录
 ```
 
-- 按名称修改时，会先显示匹配到的《名称》(ID) 和版本信息，在终端里确认后才写入。同一名称有多个版本或同名影视时会列出评分、年份/出版社，选编号即写入该条，不必再确认一次。脚本和 `--json` 遇到多个版本会返回 `AMBIGUOUS` 并列候选项，不会自动选第一条；请改用 ID 或 ISBN。
-- 每次写入都会先读取当前记录，只修改你指定的字段，提交后再读回核对；评分、短评、标签和“仅自己可见”不会被意外清空，也从不勾选“分享到广播”。
-- **不发广播不等于仅自己可见。** 不指定可见性时新增记录默认私密，已有记录保持原可见性。`--private` 设为仅自己可见，`--public` 设为公开。用 `--dry-run` 核对修改前后的可见性，不提交。`--tags` 会覆盖原有标签。
-- `rate` 会把条目标为看过/读过，短评可选，和评分一次写入；`comment` 只改短评，保留原状态（未标记时标为看过/读过）；`unmark` 会删除整条记录（含评分、短评、标签）。
-- 写入失败不会自动重试；读回结果与预期不一致时会报错并提示用 `record` 核对。
+新增标记默认仅自己可见，修改已有记录保留原可见性。`--private` 设为私密，`--public` 设为公开。两种都不发广播。
 
-## 统计与备份
+- `rate` 默认标为看过或读过。还没看完用 `--watching`，书没读完用 `--reading`。想看、想读不能评分。
+- `comment` 保留原状态，未标记时按看过或读过处理。`--tags` 替换标签。`unmark` 连同评分、短评和标签一起删除。
+- 在交互终端里，`mark` 不带状态会进入编辑。同名或近似匹配要先选编号，选择作品不等于提交。
 
-```bash
-douban stats --year 2026                    # 某一年看过多少、平均几星、每月几部
-douban book stats --year 2026               # 读书统计
-douban export -o my-movies.json             # 备份自己的看过/想看/在看
-douban book export -o my-books.md           # 备份自己的读过/想读/在读
-douban book export USER_ID --reading -o reading.csv   # 别人的在读书单
-```
+**预览时**输入编号编辑，`-编号` 跳过或恢复，`q` 取消。评分输入 `0` 清除，短评或标签输入 `-` 清除。编辑菜单里回车返回预览；预览页上，只有私密修改时回车提交，涉及公开或删除必须输入 `y`。
 
-- 不写用户 ID 时，统计和导出的是 `config --user` 指定的用户或当前登录账号。会自动复用本地登录态，所以“仅自己可见”的条目也会包含在内，分享文件前请检查。
-- 导出默认包含三种状态；`--wish`、`--doing`（图书是 `--reading`）只导出其中一种。格式按 `-o` 的扩展名选择 `.json`、`.csv` 或 `.md`，也可以用 `--format` 指定。
-- `-n` 是每种状态最多读取的条数（默认 1000，上限 3000）；读满时会提示还有更多。每页请求之间默认等 1 秒（`--delay`）。
-- **不完整的导出不会覆盖指定文件。** 后续页面读取失败、跨页重复、登录失效退回匿名读取，或 `--limit` 截断记录时，已取得的数据另存到同目录，例如 `movies.json` → `movies.partial.json`、`books.csv` → `books.partial.csv`。即使是第一次导出，也只写这个文件。错误详情见 stderr；JSON 还包含 `metadata.partial` 和 `metadata.warnings`。
-- 退出码 `0` 表示完整导出，`2` 表示已另存部分结果，`1` 表示失败。若第一页就读取失败，不写文件。
-
-## 关注与退出
-
-```bash
-douban follow USER_ID
-douban unfollow USER_ID
-douban logout
-```
+`--dry-run` 永不提交。**`--json` 和管道不会询问确认**，`mark`、`rate`、`comment`、`unmark` 传 ID 或 ISBN 可直接写入。`review`、`follow` 和 `unfollow` 不走上述预览流程。
 
 ## 批量操作
 
-电影和图书的标记、取消标记、评分和短评都支持 `--file`。默认在每次写入之间随机等待 1–2 秒，也可以通过 `--delay` 指定固定间隔。
+同一批里有看过也有在看，可以把下面的内容保存为 `records.json`：
 
-```bash
-douban mark --file ids.txt --wish
-douban unmark --file ids.txt --delay 1.5
-douban rate --file ratings.csv
-douban comment --file comments.tsv --delay 1.5
+```json
+[
+  {"id":"1292052","status":"watched","score":5,"comment":"值得重看"},
+  {"id":"26302614","status":"watching","score":4,"private":true}
+]
 ```
 
-文件格式：
+```bash
+douban edit --file records.json --dry-run --json   # 只预览
+douban edit --file records.json                     # 在终端里编辑、确认
+```
 
-- `mark` / `unmark`：每行一个 ID；图书也可以是 ISBN。批量文件不接受名称。
-- `rate`：每行 `<id>,<score>`，`score` 为 1–5；短评可写在后面。
-- `comment`：每行 `<id>,<comment>`，逗号或制表符分隔。
-- 空行和以 `#` 开头的注释会被忽略。
+只接受 ID，图书也可用 `isbn`。`status` 必填：影视用 `wish / watching / watched`，图书用 `wish / reading / read`。可选 `score`（1–5，`null` 清除）、`comment`、`tags`（字符串数组）、`private`（布尔值）。`--private` 与单条设置冲突时不会提交。
 
-批量任务会逐项继续执行；如果部分条目失败，结果会同时给出成功和失败明细，并以非零退出码结束。
+只改同一个字段也可用文本文件，每行一条：`mark` 和 `unmark` 只填 ID，`rate` 填 `ID,评分,短评`（短评可省略），`comment` 填 `ID,短评`。默认间隔 1–2 秒，`--delay` 可指定秒数。
+
+交互提交前会重新读取，记录已变或提交失败就停止。已成功的不会回滚，**不要重跑整批**。需要接着处理时用[回执和剩余草稿](scripting.md#确认批量结果)。
 
 ## 隐私与本地文件
 
-- 公开只读命令不会隐式读取浏览器 Cookie。浏览器登录只在显式运行 `douban login` 时发生；手动导入只在显式传入 `--cookie-stdin` 或 `--cookie-file` 时发生，浏览器失败不会自动切换来源。
-- CLI 不接受包含 Cookie 内容的命令行参数或环境变量，也不会自行读取剪贴板。Netscape `cookies.txt` 属于敏感登录凭据，不要提交到 Git、上传到公开服务或长期保留。
-- 登录缓存使用 AES-256-GCM 加密、文件权限 `0600`，应用目录权限为 `0700`，并按缓存内的 `updatedAt` 在 30 天后失效。密钥由当前用户名、主机名和家目录推导，避免缓存文件被直接读出 Cookie；能同时拿到该文件和这些本机信息的人可以解密。这不是登录口令，也不能防止本机上以你身份运行的程序读取。`douban logout` 会删除本地缓存，不会退出浏览器中的豆瓣账号。
-- macOS 将登录缓存和配置保存在 `~/Library/Application Support/douban-cli/`；Linux 分别使用 `$XDG_STATE_HOME/douban-cli/` 和 `$XDG_CONFIG_HOME/douban-cli/`（未设置时使用标准默认目录）；Windows 分别使用 `%LOCALAPPDATA%\douban-cli\` 和 `%APPDATA%\douban-cli\`。
-- 可将 `DOUBAN_CLI_HOME` 设为绝对路径，让登录缓存和配置统一存放到指定目录。旧的 `~/.douban-cli-auth.json` 与 `~/.douban-cli.json` 会在验证迁移结果后自动删除。
-- 多浏览器登录不同账号时，请使用 `--browser` 和 `--profile` 明确选择，避免操作错误账号。
-- 导出文件可能包含用户 ID、收藏、评分和短评。请保存到合适的位置，不要误提交到 Git 或上传到公开服务。
+只在显式运行 `login` 时读取浏览器。手动导入选项见 `douban login --help`。不要把 Cookie 放进命令参数、环境变量、聊天、Issue 或 Git。导入文件、登录缓存、草稿和导出文件都应妥善保管。
+
+登录缓存 30 天过期，使用 AES-256-GCM，文件权限 `0600`，目录 `0700`。密钥由本机用户、主机名和家目录推导，不能防止以你身份运行的程序读取。
+
+默认位置：macOS `~/Library/Application Support/douban-cli/`；Linux 的 XDG 状态和配置目录；Windows 的 Local 和 Roaming 应用数据目录。可用 `DOUBAN_CLI_HOME` 指定绝对路径。旧版家目录下的 `.douban-cli-auth.json` 和 `.douban-cli.json` 会在迁移验证后删除。
