@@ -121,6 +121,16 @@ export function secureAtomicWriteFile(filePath: string, contents: string): void 
   }
 }
 
+/** Publish the last atomic checkpoint in the same directory without keeping a second copy. */
+export function publishCheckpoint(checkpoint: string, target: string): void {
+  if (path.dirname(checkpoint) !== path.dirname(target) || !lstatSync(checkpoint).isFile()) {
+    throw new Error('Invalid checkpoint file');
+  }
+  assertSafeTarget(target);
+  renameSync(checkpoint, target);
+  syncDirectory(path.dirname(target));
+}
+
 export function migratePrivateFile(
   sourcePath: string,
   targetPath: string,

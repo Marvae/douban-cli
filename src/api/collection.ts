@@ -277,7 +277,7 @@ function parseUserCollectionPageHtml(
 
   return {
     items,
-    total,
+    total: items.length ? total : total ?? 0,
     expectedCount,
     nextStart: parseCollectionNextStart(html, pageUrl)
   };

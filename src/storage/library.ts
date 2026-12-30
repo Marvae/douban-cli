@@ -1,9 +1,8 @@
 import { lstatSync, readFileSync } from 'node:fs';
-import type { CollectionKind, CollectionStatus, UserCollectionItem } from '../api/collection.js';
+import type { CollectionKind } from '../api/collection.js';
+import type { SyncedItem } from '../api/collection-sync.js';
 import { isRecord } from '../api/common.js';
 import { CliArgumentError } from '../utils/error.js';
-
-export type LibraryEntry = UserCollectionItem & { status: CollectionStatus };
 
 /** Only accept the CLI's JSON exports. A malformed row must not silently shrink a collection. */
 export function readLibrary(file: string) {
@@ -19,7 +18,7 @@ export function readLibrary(file: string) {
   const brief = data.metadata.brief === true;
   if ((kind !== 'movie' && kind !== 'book') || count !== data.items.length || typeof partial !== 'boolean'
     || typeof exported_at !== 'string' || !Number.isFinite(Date.parse(exported_at))) throw invalid();
-  const items = data.items.map((item: unknown): LibraryEntry => {
+  const items = data.items.map((item: unknown): SyncedItem => {
     if (!isRecord(item)) throw invalid();
     const { id, title, status, rating, date, comment, cover, url } = item;
     if (typeof id !== 'string' || !/^\d+$/.test(id) || typeof title !== 'string' || !title.trim()

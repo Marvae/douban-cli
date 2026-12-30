@@ -34,6 +34,22 @@ douban stats --year 2026          # 观影统计，读书用 book stats
 
 **只有退出码 `0` 才表示目标文件已更新。** 读取中断或条数被截断时，退出码为 `2`，结果另存为 `movies.partial.json` 等文件，原文件不动。退出码 `1` 表示失败。JSON 文件中可查 `metadata.partial` 和 `metadata.warnings`。
 
+## 更新本地收藏
+
+只备份一次用 `export`。想反复更新同一份文件，用 `sync`，第一次请选一个新文件名：
+
+```bash
+douban sync -o my-movies.json
+douban book sync -o my-books.json
+douban sync -o my-movies.json --full    # 重新核对所有页面
+```
+
+`sync` 只读 `whoami` 当前登录的账号，不用 `config --user`。文件含私密记录和短评，明文保存在指定位置。它反映最近一次成功同步的收藏，不保留历史版本。不会覆盖普通导出文件或其他账号的同步文件。
+
+首次完整读取，以后先核对三种状态的首页。数量和顺序对得上时会沿用旧记录，`--json` 的 `reused` 是本次没重新读取的条数。较早的短评、评分和总数不变的增删可能不会立即反映；需要准确核对时使用 `--full`。
+
+每次最多读取 200 页。分页时定期把进度写到同目录的 `*.pending.json`，强制退出会丢掉最近几页的进度，目标文件不动。稍后用原路径再运行，不加 `--full`，会先检查分页是否仍然对得上。退出码 `2` 表示只保存了进度。同步期间不要同时运行另一份同步。
+
 ## 离线查片单和书单
 
 ```bash
@@ -42,7 +58,7 @@ douban library movies.json --year 2025 --min-rating 4  # 2025 年标记、自己
 douban library books.json 科幻 --comments             # 搜标题和短评
 ```
 
-直接读 `export` 的 JSON，不联网，不需要登录。电影和图书都用 `library`。默认只搜标题，短评需加 `--comments` 才会搜索和显示。精简版不含短评和标记日期。`--json` 返回匹配总数 `total` 和当前页，`hasMore` 为真时用 `--page` 翻页。来源文件不完整时仍可查，退出码为 `2`。
+直接读 `export` 或 `sync` 的 JSON，不联网，不需要登录。电影和图书都用 `library`。默认只搜标题，短评需加 `--comments` 才会搜索和显示。精简版不含短评和标记日期。`--json` 返回匹配总数 `total` 和当前页，`hasMore` 为真时用 `--page` 翻页。来源文件不完整时仍可查，退出码为 `2`。
 
 ## 修改一条记录
 

@@ -68,7 +68,7 @@ douban library movies.json --wish # 离线查备份里的想看
 ## 使用文档
 
 - [查电影和书](docs/commands.md)：榜单、分集、海报、豆列、[追剧日历](docs/commands.md#追剧日历)（排期来自 TVmaze）
-- [登录、标记与备份](docs/account.md)：账号切换、私密短评、批量操作
+- [登录、标记与备份](docs/account.md)：账号切换、私密短评、批量操作、[同步本地收藏](docs/account.md#更新本地收藏)
 - [脚本和 Agent](docs/scripting.md)：匹配版本、翻页、处理不完整结果和限流
 
 ## 反馈与贡献
