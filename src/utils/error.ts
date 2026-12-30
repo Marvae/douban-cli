@@ -171,56 +171,18 @@ function structuredErrorCode(chain: Set<Error>): CliErrorCode | undefined {
 
 function classifyError(error: unknown, message: string, chain: Set<Error>): CliErrorCode {
   if (isCommanderError(error)) {
-    if (error.code === 'commander.unknownCommand') {
-      return 'UNKNOWN_COMMAND';
-    }
-    return 'INVALID_ARGUMENT';
+    return error.code === 'commander.unknownCommand' ? 'UNKNOWN_COMMAND' : 'INVALID_ARGUMENT';
   }
+  const code = structuredErrorCode(chain);
+  if (code) return code;
 
-  const structuredCode = structuredErrorCode(chain);
-  if (structuredCode) return structuredCode;
-
-  const normalized = message.toLowerCase();
-  if (
-    normalized.includes('enotfound') ||
-    normalized.includes('fetch failed') ||
-    normalized.includes('econnreset') ||
-    normalized.includes('etimedout') ||
-    normalized.includes('aborterror')
-  ) {
-    return 'NETWORK_ERROR';
-  }
-  if (
-    normalized.includes('http 401') ||
-    normalized.includes('cookie') ||
-    normalized.includes('login') ||
-    message.includes('登录')
-  ) {
-    return 'AUTH_REQUIRED';
-  }
-  if (
-    normalized.includes('invalid') ||
-    normalized.includes('must be') ||
-    message.includes('必须') ||
-    message.includes('不能为空') ||
-    message.includes('未知') ||
-    message.includes('不能超过') ||
-    message.includes('不能同时')
-  ) {
-    return 'INVALID_ARGUMENT';
-  }
-  if (
-    normalized.includes('http 404') ||
-    normalized.includes('not found') ||
-    message.includes('不存在') ||
-    message.includes('未找到')
-  ) {
-    return 'NOT_FOUND';
-  }
-  if (normalized.includes('http ')) {
-    return 'HTTP_ERROR';
-  }
-  return 'COMMAND_FAILED';
+  // Older callers and native errors may only supply a message. Order matters.
+  const text = message.toLowerCase();
+  if (/enotfound|fetch failed|econnreset|etimedout|aborterror/.test(text)) return 'NETWORK_ERROR';
+  if (/http 401|cookie|login|登录/.test(text)) return 'AUTH_REQUIRED';
+  if (/invalid|must be|必须|不能为空|未知|不能超过|不能同时/.test(text)) return 'INVALID_ARGUMENT';
+  if (/http 404|not found|不存在|未找到/.test(text)) return 'NOT_FOUND';
+  return text.includes('http ') ? 'HTTP_ERROR' : 'COMMAND_FAILED';
 }
 
 function isJsonOutputRequested(argv: readonly string[] = process.argv.slice(2)): boolean {
