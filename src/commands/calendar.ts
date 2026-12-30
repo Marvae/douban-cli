@@ -50,7 +50,11 @@ function render(items: CalendarItem[], dates: string[], today: string) {
       !item.source && '排期待核实'];
     console.log(`《${item.title}》 ${info.filter(Boolean).join(' · ')}`);
   }
-  for (const date of dates) {
+  const hasAirings = items.some(item => item.airings.length);
+  if (!hasAirings && !items.every(item => item.final_date && item.final_date < dates[0])) {
+    console.log('这段时间没有查到分集排期');
+  }
+  for (const date of hasAirings ? dates : []) {
     const events = items.flatMap(item => item.airings.filter(slot => slot.date === date).map(slot =>
       `${slot.time} 《${item.title}》第 ${slot.episodes.join('、')} 集`)).sort();
     console.log(`${date.slice(5)} ${day(date)}${date === today ? ' 今天' : ''}  ${events.join('；') || '暂无排期'}`);
@@ -68,7 +72,7 @@ export function registerCalendarCommand(program: Command): void {
     .option('--days <n>', '天数（最多 14）', '7')
     .option('--json', '以 JSON 输出')
     .action(withErrorHandler({ command: 'calendar', suggestion: '可用 douban calendar <剧集ID> 或 douban calendar --watching' }, async (subjects: string[], opts) => {
-      if (Boolean(opts.watching) === Boolean(subjects.length)) throw new CliArgumentError('请提供剧名或 ID，或单独使用 --watching');
+      if (Boolean(opts.watching) === Boolean(subjects.length)) throw new CliArgumentError('请提供剧名、条目链接或 ID，或单独使用 --watching');
       if (subjects.length > 10) throw new CliArgumentError('一次最多查询 10 部剧');
       const now = beijingTime(new Date());
       const today = now.slice(0, 10);
