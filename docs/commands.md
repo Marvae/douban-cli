@@ -52,7 +52,7 @@ douban calendar --watching -n 3 --json     # 可用 --from YYYY-MM-DD 指定起�
 
 默认看今天起 7 天，按北京时间显示。`--watching` 和 `me` 使用同一用户，最多查 10 条。排期来自 [TVmaze](https://www.tvmaze.com/api)（[CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/)），查询会发送剧名和 TVmaze 条目 ID，不发送豆瓣账号、Cookie 或短评。
 
-日历同时显示豆瓣的类型、播放平台和更新进度。没有「更新至」文案时，若豆瓣提供了最新集号或期号，就显示「豆瓣收录至」。这不是你的观看进度，也不代表所有会员都能看到。`--json` 中对应 `genres`、`vendors`、`episodes_info` 和可选的 `last_episode_number`。`platform` 仍是 TVmaze 的播出渠道。
+日历同时显示豆瓣的类型、播放平台和更新进度。「更新至 1/12 期」表示豆瓣显示已更新 1 期，共 12 期，不是你的观看进度，也不代表所有会员都能看到。`--json` 中对应 `genres`、`vendors`、`episodes_info` 和可选的 `last_episode_number`。`platform` 仍是 TVmaze 的播出渠道。
 
 每部作品的 `schedule_status` 单独说明排期情况：`available` 已匹配排期，`partial` 已知集号有缺口或缺少时间，`unavailable` 未查到可靠排期。后两种仍保留豆瓣信息，整体返回 `partial: true`，退出码为 `2`。
 

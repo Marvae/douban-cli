@@ -47,16 +47,23 @@ function episodeUnit(item: CalendarItem) {
   return item.genres.some(genre => ['真人秀', '脱口秀', '综艺'].includes(genre)) ? '期' : '集';
 }
 
+function progressLabel(item: CalendarItem) {
+  const { episodes_info: info, episodes_count: total, last_episode_number: latest } = item;
+  const match = info.match(/^更新至\s*第?\s*([1-9]\d*)\s*([集期])$/);
+  if (info && !match) return total ? `${info} · 共 ${total} ${episodeUnit(item)}` : info;
+  const unit = match?.[2] ?? episodeUnit(item);
+  const current = match ? Number(match[1]) : latest;
+  if (!current) return total ? `共 ${total} ${unit}` : '';
+  return total && current <= total ? `更新至 ${current}/${total} ${unit}` : `更新至第 ${current} ${unit}`;
+}
+
 function render(items: CalendarItem[], dates: string[], today: string) {
   console.log(`\n📅 追剧日历 · ${dates[0]} 至 ${dates.at(-1)} · 北京时间`);
   for (const item of items) {
-    const unit = episodeUnit(item);
-    const progress = item.episodes_info || (item.last_episode_number && `收录至第 ${item.last_episode_number} ${unit}`);
     const platforms = new Set(item.vendors);
     if (item.platform) platforms.add(item.platform);
-    const info = [item.genres.join(' / '), progress && `豆瓣${progress}`, item.episodes_count && `共 ${item.episodes_count} ${unit}`,
-      [...platforms].join(' / '), item.regular_slot && `本季常规 ${item.regular_slot}`, item.final_date && `本季最后一${unit} ${item.final_date}`,
-      item.schedule_status === 'unavailable' && '排期待核实', item.schedule_status === 'partial' && '排期不完整',
+    const info = [item.genres.join(' / '), progressLabel(item), [...platforms].join(' / '),
+      item.regular_slot && `本季常规 ${item.regular_slot}`, item.final_date && `本季最后一${episodeUnit(item)} ${item.final_date}`,
       item.schedule_status === 'available' && !item.airings.length && !item.final_date && '本时段暂无排期'];
     console.log(`《${item.title}》 ${info.filter(Boolean).join(' · ')}`);
   }
@@ -102,6 +109,7 @@ export function registerCalendarCommand(program: Command): void {
       for (const subject of new Set(subjects)) {
         if (pause) await withSpinner('正在读取追剧日历…', () => sleep(3000), !opts.json);
         pause = true;
+        let label = subject.split(/[?#]/)[0];
         try {
           const { id, searched } = opts.watching ? { id: subject, searched: false }
             : await resolveSubject('movie', subject, Boolean(opts.json));
@@ -115,6 +123,7 @@ export function registerCalendarCommand(program: Command): void {
             schedule_status: 'unavailable', airings: []
           };
           items.push(item);
+          if (!opts.json) label = `《${title}》`;
           const { airings, undated, gaps, ...schedule } = await withSpinner(`正在查询《${title}》排期…`, () => getSchedule(series), !opts.json);
           Object.assign(item, schedule);
           item.schedule_status = gaps || undated.length ? 'partial' : 'available';
@@ -127,7 +136,9 @@ export function registerCalendarCommand(program: Command): void {
           if (episodes_count && last.episodes.includes(episodes_count) && `${last.date} ${last.time}` <= now) item.final_date = last.date;
         } catch (error) {
           if (!opts.watching && subjects.length === 1 && !items.length) throw error;
-          warnings.push(`${subject.split(/[?#]/)[0]}：${error instanceof Error ? error.message : String(error)}`);
+          const message = error instanceof Error ? error.message : String(error);
+          warnings.push(!opts.json && message === 'TVmaze 未找到可核对的剧集'
+            ? `没查到${label}的播出时间` : `${label}：${message}`);
           if (isReadBlocked(error)) {
             warnings.push('请求受限，已停止后续查询');
             break;
