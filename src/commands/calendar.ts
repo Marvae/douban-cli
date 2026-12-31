@@ -11,6 +11,7 @@ import { resolveSubject } from './resolve.js';
 
 interface CalendarItem extends Omit<Series, 'names' | 'country'> {
   airings: Airing[];
+  schedule_status: 'available' | 'partial' | 'unavailable';
   platform?: string;
   season?: number;
   source?: string;
@@ -42,21 +43,27 @@ function windowDates(from: string, days: number) {
   return Array.from({ length: days }, (_, i) => new Date(start + i * 86400000).toISOString().slice(0, 10));
 }
 
+function episodeUnit(item: CalendarItem) {
+  return item.genres.some(genre => ['真人秀', '脱口秀', '综艺'].includes(genre)) ? '期' : '集';
+}
+
 function render(items: CalendarItem[], dates: string[], today: string) {
   console.log(`\n📅 追剧日历 · ${dates[0]} 至 ${dates.at(-1)} · 北京时间`);
   for (const item of items) {
-    const info = [item.episodes_info && `豆瓣${item.episodes_info}`, item.episodes_count && `共 ${item.episodes_count} 集`,
-      item.platform, item.regular_slot && `本季常规 ${item.regular_slot}`, item.final_date && `末集排期 ${item.final_date}`,
-      !item.source && '排期待核实'];
+    const unit = episodeUnit(item);
+    const progress = item.episodes_info || (item.last_episode_number && `收录至第 ${item.last_episode_number} ${unit}`);
+    const platforms = new Set(item.vendors);
+    if (item.platform) platforms.add(item.platform);
+    const info = [item.genres.join(' / '), progress && `豆瓣${progress}`, item.episodes_count && `共 ${item.episodes_count} ${unit}`,
+      [...platforms].join(' / '), item.regular_slot && `本季常规 ${item.regular_slot}`, item.final_date && `本季最后一${unit} ${item.final_date}`,
+      item.schedule_status === 'unavailable' && '排期待核实', item.schedule_status === 'partial' && '排期不完整',
+      item.schedule_status === 'available' && !item.airings.length && !item.final_date && '本时段暂无排期'];
     console.log(`《${item.title}》 ${info.filter(Boolean).join(' · ')}`);
   }
   const hasAirings = items.some(item => item.airings.length);
-  if (!hasAirings && !items.every(item => item.final_date && item.final_date < dates[0])) {
-    console.log('这段时间没有查到分集排期');
-  }
   for (const date of hasAirings ? dates : []) {
     const events = items.flatMap(item => item.airings.filter(slot => slot.date === date).map(slot =>
-      `${slot.time} 《${item.title}》第 ${slot.episodes.join('、')} 集`)).sort();
+      `${slot.time} 《${item.title}》第 ${slot.episodes.join('、')} ${episodeUnit(item)}`)).sort();
     console.log(`${date.slice(5)} ${day(date)}${date === today ? ' 今天' : ''}  ${events.join('；') || '暂无排期'}`);
   }
   console.log('\nTVmaze 参考排期（https://www.tvmaze.com/ · CC BY-SA 4.0），不区分会员档位，以平台公告为准。');
@@ -65,12 +72,12 @@ function render(items: CalendarItem[], dates: string[], today: string) {
 export function registerCalendarCommand(program: Command): void {
   program.command('calendar [subjects...]')
     .helpGroup('电影:')
-    .description('追剧日历：按豆瓣 ID、链接或剧名查询 TVmaze 参考排期（北京时间）')
+    .description('追剧日历：按 ID、链接或剧名查豆瓣更新进度、平台和 TVmaze 参考排期（北京时间）')
     .option('--watching', '读取默认用户或登录账号的在看列表，向 TVmaze 查询剧名（不发送账号信息）')
     .option('-n, --limit <n>', '在看条数（最多 10）', '5')
     .option('--from <date>', '起始日 YYYY-MM-DD，默认今天')
     .option('--days <n>', '天数（最多 14）', '7')
-    .option('--json', '以 JSON 输出；集号不连续或缺少时间时标记 partial，退出码 2')
+    .option('--json', '含每部作品的 schedule_status；排期缺失或不完整时标记 partial，退出码 2')
     .action(withErrorHandler({ command: 'calendar', suggestion: '可用 douban calendar <剧集ID> 或 douban calendar --watching' }, async (subjects: string[], opts) => {
       if (Boolean(opts.watching) === Boolean(subjects.length)) throw new CliArgumentError('请提供剧名、条目链接或 ID，或单独使用 --watching');
       if (subjects.length > 10) throw new CliArgumentError('一次最多查询 10 部剧');
@@ -102,15 +109,19 @@ export function registerCalendarCommand(program: Command): void {
           seen.add(id);
           if (searched) await sleep(3000);
           const series = await getSeries(id);
-          const { title, url, episodes_count, episodes_info, premiere } = series;
-          const item: CalendarItem = { id, title, url, episodes_count, episodes_info, premiere, airings: [] };
+          const { title, url, episodes_count, episodes_info, premiere, genres, vendors, last_episode_number } = series;
+          const item: CalendarItem = {
+            id, title, url, episodes_count, episodes_info, premiere, genres, vendors, last_episode_number,
+            schedule_status: 'unavailable', airings: []
+          };
           items.push(item);
           const { airings, undated, gaps, ...schedule } = await withSpinner(`正在查询《${title}》排期…`, () => getSchedule(series), !opts.json);
           Object.assign(item, schedule);
+          item.schedule_status = gaps || undated.length ? 'partial' : 'available';
           item.airings = airings.filter(slot => dates.includes(slot.date));
           if (gaps) warnings.push(`《${title}》已公布的集号中缺少 ${gaps} 集，排期可能不完整`);
           if (undated.length) warnings.push(`《${title}》第 ${undated.join('、')} 集缺少播出时间，排期可能不完整`);
-          if (gaps || undated.length) continue;
+          if (item.schedule_status === 'partial') continue;
           item.regular_slot = regularSlot(airings);
           const last = airings.at(-1)!;
           if (episodes_count && last.episodes.includes(episodes_count) && `${last.date} ${last.time}` <= now) item.final_date = last.date;

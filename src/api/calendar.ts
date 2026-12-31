@@ -1,4 +1,5 @@
 import { BASE, HttpClient, ResponseSchemaError, cleanText, fetchJson, isRecord } from './common.js';
+import { parseMovieVendors } from './movie.js';
 
 export interface Series {
   id: string;
@@ -6,6 +7,9 @@ export interface Series {
   url: string;
   episodes_count: number | null;
   episodes_info: string;
+  last_episode_number?: number;
+  genres: string[];
+  vendors: string[];
   premiere: string;
   names: string[];
   country?: string;
@@ -21,6 +25,10 @@ const countries: Record<string, string> = {
   中国大陆: 'CN', 中国台湾: 'TW', 中国香港: 'HK', 韩国: 'KR', 日本: 'JP', 美国: 'US', 英国: 'GB'
 };
 
+function episodeNumber(value: unknown) {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value > 0 ? value : undefined;
+}
+
 /** Calendar reads need neither the user's session nor recommendations. */
 export async function getSeries(id: string): Promise<Series> {
   if (!/^\d+$/.test(id)) throw new Error('剧集 ID 必须是纯数字');
@@ -30,12 +38,16 @@ export async function getSeries(id: string): Promise<Series> {
   if (data.type !== 'tv' && data.is_tv !== true) throw new Error(`${id} 不是剧集`);
   const title = cleanText(data.title);
   const names = [data.original_title, title, ...(Array.isArray(data.aka) ? data.aka : [])].map(cleanText).filter(Boolean);
+  const total = episodeNumber(data.episodes_count);
+  const latest = episodeNumber(data.last_episode_number);
   const premiere = Array.isArray(data.pubdate) ? cleanText(data.pubdate[0]).match(/^\d{4}-\d{2}-\d{2}/)?.[0] : undefined;
   return {
     id, title, names, url: `${BASE}/subject/${id}/`, premiere: premiere ?? '',
     country: Array.isArray(data.countries) ? countries[cleanText(data.countries[0])] : undefined,
-    episodes_count: typeof data.episodes_count === 'number' && data.episodes_count > 0 ? data.episodes_count : null,
-    episodes_info: cleanText(data.episodes_info)
+    episodes_count: total ?? null, episodes_info: cleanText(data.episodes_info),
+    last_episode_number: total && latest && latest > total ? undefined : latest,
+    genres: Array.isArray(data.genres) ? data.genres.map(cleanText).filter(Boolean) : [],
+    vendors: parseMovieVendors(data.vendors, data.linewatches).map(vendor => vendor.name)
   };
 }
 
